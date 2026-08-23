@@ -13,7 +13,7 @@ from whrs_orc.domain.models import (
     PropertyModelSpec,
     StatePoint,
 )
-from whrs_orc.domain.result_schema import ResultEnvelope
+from whrs_orc.domain.result_schema import ResultEnvelope, ResultStatus
 from whrs_orc.equipment.contracts import (
     BoilerConstraints,
     BoilerDesignDriver,
@@ -33,6 +33,7 @@ from whrs_orc.equipment.orc_screening_heat_uptake import solve_orc_screening_hea
 from whrs_orc.equipment.orc_screening_power import solve_orc_screening_power
 from whrs_orc.equipment.thermal_oil_loop import solve_thermal_oil_loop
 from whrs_orc.equipment.waste_heat_boiler import solve_waste_heat_boiler
+from whrs_orc.properties.dew_point import check_stack_dew_risk
 
 
 def c_to_k(temp_c: float) -> float:
@@ -61,10 +62,13 @@ class ScreeningCaseInputs:
     closure_tolerance_fraction: float = 0.03
 
     exhaust_components: list[tuple[str, float]] = field(default_factory=list)
+    exhaust_backend_id: PropertyBackend = PropertyBackend.AUTO
     exhaust_mass_flow_kg_s: float = 10.0
     exhaust_inlet_temp_c: float = 500.0
     exhaust_outlet_temp_c: float | None = 200.0
     exhaust_pressure_pa: float = 101_325.0
+    fuel_sulfur_ppm: float | None = None
+    so3_ppm: float | None = None
 
     oil_name: str = "Manual Oil"
     oil_cp_const_j_kg_k: float = 2200.0
@@ -96,6 +100,13 @@ class ScreeningCaseInputs:
     orc_power_mode: OrcScreeningPowerMode = OrcScreeningPowerMode.GROSS_POWER_FROM_EFFICIENCY
     eta_orc_gross_target: float = 0.18
     gross_electric_power_target_w: float = 400_000.0
+
+    motor_efficiency: float | None = None
+    pump_orc_power_w: float = 0.0
+    pump_oil_power_w: float = 0.0
+    auto_feed_oil_pump: bool = True
+    fan_acc_power_w: float = 0.0
+    aux_power_w: float = 0.0
 
 
 @dataclass(slots=True)
@@ -137,6 +148,8 @@ def run_screening_case(inputs: ScreeningCaseInputs) -> ScreeningCaseResult:
     )
     if boiler_result.blocked_state.blocked:
         return ScreeningCaseResult(boiler_result=boiler_result)
+
+    _attach_stack_dew_risk(boiler_result, inputs)
 
     boiler_oil_stream = boiler_result.solved_streams["resolved_oil_stream"]
     oil_supply_inlet = boiler_oil_stream.outlet or boiler_oil_stream.inlet
@@ -212,6 +225,11 @@ def run_screening_case(inputs: ScreeningCaseInputs) -> ScreeningCaseResult:
 
     q_exhaust_available = boiler_result.values["q_exhaust_available_w"].value_si
     q_orc_absorbed = orc_heat_result.values["q_orc_absorbed_w"].value_si
+    oil_pump_w = (
+        loop_result.values["estimated_pump_power_w"].value_si
+        if inputs.auto_feed_oil_pump and "estimated_pump_power_w" in loop_result.values
+        else inputs.pump_oil_power_w
+    )
     orc_power_result = solve_orc_screening_power(
         OrcScreeningPowerRequest(
             equipment_id="orc_power",
@@ -220,6 +238,11 @@ def run_screening_case(inputs: ScreeningCaseInputs) -> ScreeningCaseResult:
             eta_orc_gross_target=inputs.eta_orc_gross_target if inputs.orc_power_mode is OrcScreeningPowerMode.GROSS_POWER_FROM_EFFICIENCY else None,
             gross_electric_power_target_w=inputs.gross_electric_power_target_w if inputs.orc_power_mode is OrcScreeningPowerMode.GROSS_EFFICIENCY_FROM_POWER else None,
             q_exhaust_available_w=q_exhaust_available,
+            motor_efficiency=inputs.motor_efficiency,
+            pump_orc_power_w=inputs.pump_orc_power_w,
+            pump_oil_power_w=oil_pump_w,
+            fan_acc_power_w=inputs.fan_acc_power_w,
+            aux_power_w=inputs.aux_power_w,
         )
     )
 
@@ -229,6 +252,32 @@ def run_screening_case(inputs: ScreeningCaseInputs) -> ScreeningCaseResult:
         orc_heat_result=orc_heat_result,
         orc_power_result=orc_power_result,
     )
+
+
+def _attach_stack_dew_risk(boiler_result: ResultEnvelope, inputs: ScreeningCaseInputs) -> None:
+    resolved = boiler_result.solved_streams.get("resolved_exhaust_stream")
+    if resolved is None or resolved.outlet is None or resolved.outlet.temp_k is None:
+        return
+    y_h2o = None
+    composition = resolved.fluid.composition
+    if composition is not None:
+        for component in composition.components:
+            if component.component_id.lower() in {"h2o", "water"}:
+                y_h2o = component.fraction
+                break
+    stack_temp_k = resolved.outlet.temp_k
+    p_exhaust_pa = resolved.outlet.pressure_pa or inputs.exhaust_pressure_pa
+    warnings, assumptions = check_stack_dew_risk(
+        stack_temp_k,
+        p_exhaust_pa,
+        y_h2o=y_h2o,
+        fuel_sulfur_ppm=inputs.fuel_sulfur_ppm,
+        so3_ppm=inputs.so3_ppm,
+    )
+    if warnings:
+        boiler_result.status = ResultStatus.WARNING
+        boiler_result.warnings.extend(warnings)
+    boiler_result.assumptions.extend(assumptions)
 
 
 def _build_exhaust_stream(inputs: ScreeningCaseInputs) -> ProcessStream:
@@ -242,7 +291,7 @@ def _build_exhaust_stream(inputs: ScreeningCaseInputs) -> ProcessStream:
             fluid_id="site_exhaust",
             display_name="Site Exhaust",
             kind=FluidKind.EXHAUST_GAS,
-            property_model=PropertyModelSpec(backend_id=PropertyBackend.AUTO),
+            property_model=PropertyModelSpec(backend_id=inputs.exhaust_backend_id),
             composition=composition,
         ),
         mass_flow_kg_s=inputs.exhaust_mass_flow_kg_s,
@@ -277,17 +326,44 @@ def _build_oil_stream(inputs: ScreeningCaseInputs) -> ProcessStream:
 
 
 def _build_working_fluid_stream(inputs: ScreeningCaseInputs) -> ProcessStream:
-    metadata = {}
+    from whrs_orc.properties.catalog import find_working_fluid_record
+
+    metadata: dict[str, object] = {}
     backend = PropertyBackend.MANUAL
-    payload = {"cp_const_j_kg_k": inputs.wf_cp_const_j_kg_k}
-    if inputs.wf_name.lower() not in {"manual wf", "manual working fluid"}:
-        backend = PropertyBackend.MANUAL
+    payload: dict[str, float | int | str | bool] = {"cp_const_j_kg_k": inputs.wf_cp_const_j_kg_k}
+    display_name = inputs.wf_name
+    fluid_id = inputs.wf_name
+
+    # Faz A: catalog fluids use CoolProp HEOS (mandatory deps)
+    manual_names = {"manual wf", "manual working fluid", "manual oil", "cyclopentane screening"}
+    if inputs.wf_name.lower() not in manual_names:
+        record = find_working_fluid_record(inputs.wf_name)
+        if record is not None:
+            backend = PropertyBackend.COOLPROP
+            payload = {}
+            metadata = {"coolprop_name": str(record["coolprop_name"])}
+            display_name = str(record["display_name"])
+            fluid_id = str(record["id"])
+            # Override wf cp payload ignored for HEOS
+        else:
+            # Check if name is already a CoolProp fluid (e.g. R245fa)
+            try:
+                from CoolProp.CoolProp import PropsSI  # type: ignore
+
+                # probe if CoolProp knows this fluid
+                PropsSI("Tcrit", inputs.wf_name)
+                backend = PropertyBackend.COOLPROP
+                payload = {}
+                metadata = {"coolprop_name": inputs.wf_name}
+                fluid_id = inputs.wf_name.lower()
+            except Exception:
+                backend = PropertyBackend.MANUAL
     return ProcessStream(
         stream_id="wf_cold",
-        display_name=inputs.wf_name,
+        display_name=display_name,
         fluid=FluidSpec(
-            fluid_id=inputs.wf_name,
-            display_name=inputs.wf_name,
+            fluid_id=fluid_id,
+            display_name=display_name,
             kind=FluidKind.WORKING_FLUID,
             property_model=PropertyModelSpec(backend_id=backend, payload=payload),
             limits=FluidLimitSpec(max_bulk_temp_k=c_to_k(inputs.wf_max_outlet_temp_c)),

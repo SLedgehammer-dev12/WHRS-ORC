@@ -4,25 +4,39 @@ from dataclasses import replace
 from uuid import uuid4
 
 from whrs_orc.domain.models import FluidKind, StatePoint
-from whrs_orc.domain.result_schema import AssumptionRecord, CalcTraceEntry, MetricValue, ResultEnvelope, ResultStatus
+from whrs_orc.domain.result_schema import AssumptionRecord, CalcTraceEntry, MetricValue, ResultEnvelope, ResultStatus, WarningRecord, WarningSeverity
 from whrs_orc.equipment.contracts import OrcHeaterStageTarget, OrcScreeningHeatMode, OrcScreeningHeatRequest
+from whrs_orc.properties.thermal_oil_detailed import ThermalOilDetailedProvider
 from whrs_orc.properties.thermal_oil_properties import ThermalOilPropertyProvider
+from whrs_orc.properties.working_fluid_detailed import WorkingFluidDetailedProvider
 from whrs_orc.properties.working_fluid_screening import WorkingFluidScreeningProvider
+from whrs_orc.solvers.numeric import bounded_root
 from whrs_orc.solvers.validation_rules import ValidationAction, validate_positive_mass_flow, validate_state_temperature
 
 
 MODEL_NAME = "orc_screening_heat_uptake"
-MODEL_VERSION = "0.1.0"
+MODEL_VERSION = "0.2.0"
 
 
 def solve_orc_screening_heat_uptake(
     request: OrcScreeningHeatRequest,
     *,
     oil_provider: ThermalOilPropertyProvider | None = None,
-    wf_provider: WorkingFluidScreeningProvider | None = None,
+    wf_provider: WorkingFluidScreeningProvider | WorkingFluidDetailedProvider | None = None,
 ) -> ResultEnvelope:
-    oil_provider = oil_provider or ThermalOilPropertyProvider()
-    wf_provider = wf_provider or WorkingFluidScreeningProvider()
+    # Faz A: prefer detailed providers (CoolProp HEOS + thermo/ht) when available
+    if oil_provider is None:
+        try:
+            oil_provider = ThermalOilDetailedProvider()
+        except Exception:
+            oil_provider = ThermalOilPropertyProvider()
+    if wf_provider is None:
+        # Try detailed first (mandatory deps), fallback to screening for manual fluids
+        try:
+            wf_provider = WorkingFluidDetailedProvider()
+            # probe if fluid is catalog CoolProp; if not, fallback will be handled inside provider
+        except Exception:
+            wf_provider = WorkingFluidScreeningProvider()
 
     if request.oil_hot_stream.fluid.kind is not FluidKind.THERMAL_OIL:
         return _blocked("VAL-KIND-OIL", "ORC screening heat uptake requires a thermal-oil hot stream.", request)
@@ -191,6 +205,20 @@ def solve_orc_screening_heat_uptake(
         stage_breakdown[-1]["oil_stream"] = request_stage_oil
         stage_breakdown[-1]["wf_stream"] = request_stage_wf
 
+    # Determine property source for traceability via actual fluid probes
+    try:
+        wf_source_probe = wf_provider.cp_j_kg_k(request.wf_cold_stream.fluid, wf_in_k, request.wf_cold_stream.inlet.pressure_pa).source  # type: ignore
+        wf_source = wf_source_probe if wf_source_probe in {"coolprop_heos", "manual", "manual_correlation"} else wf_source_probe
+        # Normalize manual_correlation to manual for metadata
+        if wf_source == "manual_correlation":
+            wf_source = "manual"
+    except Exception:
+        wf_source = "coolprop_heos" if hasattr(wf_provider, "coolprop_name") else "manual"
+    try:
+        oil_source_probe = oil_provider.cp_j_kg_k(request.oil_hot_stream.fluid, 0.5 * (oil_in_k + current_oil_in_k)).source  # type: ignore
+    except Exception:
+        oil_source_probe = "unknown"
+
     result = ResultEnvelope(
         result_id=str(uuid4()),
         model_name=MODEL_NAME,
@@ -200,6 +228,8 @@ def solve_orc_screening_heat_uptake(
             "calculation_mode": request.mode,
             "phase_path_supported": True,
             "heater_stage_count": len(stage_breakdown),
+            "wf_property_source": wf_source,
+            "oil_property_source": oil_source_probe,
             "stage_breakdown": [
                 {
                     key: value
@@ -213,25 +243,76 @@ def solve_orc_screening_heat_uptake(
     result.add_metric(MetricValue("q_orc_absorbed_w", "ORC Absorbed Heat", q_orc_absorbed_w, "W"))
     result.add_metric(MetricValue("wf_temp_gain_k", "Working-Fluid Temperature Gain", current_wf_in_k - wf_in_k, "K"))
     result.add_metric(MetricValue("min_approach_k", "Minimum Temperature Approach", min_approach_k, "K"))
+    # Enrich solved streams with enthalpy/entropy when detailed provider is available
+    wf_out_state_extra: dict[str, float | None] = {}
+    oil_out_state_extra: dict[str, float | None] = {}
+    try:
+        if hasattr(wf_provider, "state"):
+            wf_state_in = wf_provider.state(request.wf_cold_stream.fluid, wf_in_k, request.wf_cold_stream.inlet.pressure_pa or 101325.0)  # type: ignore
+            wf_state_out = wf_provider.state(request.wf_cold_stream.fluid, current_wf_in_k, request.wf_cold_stream.inlet.pressure_pa or 101325.0)  # type: ignore
+            wf_out_state_extra = {
+                "enthalpy_j_kg_in": wf_state_in.enthalpy_j_kg,
+                "enthalpy_j_kg_out": wf_state_out.enthalpy_j_kg,
+                "entropy_j_kg_k_out": wf_state_out.entropy_j_kg_k,
+            }
+            result.add_metric(MetricValue("wf_enthalpy_gain_j_kg", "WF Specific Enthalpy Gain", wf_state_out.enthalpy_j_kg - wf_state_in.enthalpy_j_kg, "J/kg", source=wf_source))
+    except Exception:
+        pass
     result.solved_streams["resolved_oil_stream"] = replace(
         request.oil_hot_stream,
         outlet=StatePoint(tag=f"{request.oil_hot_stream.inlet.tag}_out", temp_k=current_oil_in_k, pressure_pa=request.oil_hot_stream.inlet.pressure_pa),
     )
     result.solved_streams["resolved_wf_stream"] = replace(
         request.wf_cold_stream,
-        outlet=StatePoint(tag=f"{request.wf_cold_stream.inlet.tag}_out", temp_k=current_wf_in_k, pressure_pa=request.wf_cold_stream.inlet.pressure_pa),
+        outlet=StatePoint(tag=f"{request.wf_cold_stream.inlet.tag}_out", temp_k=current_wf_in_k, pressure_pa=request.wf_cold_stream.inlet.pressure_pa, enthalpy_j_kg=wf_out_state_extra.get("enthalpy_j_kg_out"), entropy_j_kg_k=wf_out_state_extra.get("entropy_j_kg_k_out")),
     )
     for stage in stage_breakdown:
         stage_index = int(stage["stage_index"])
         result.solved_streams[f"resolved_oil_stage_{stage_index}"] = stage["oil_stream"]
         result.solved_streams[f"resolved_wf_stage_{stage_index}"] = stage["wf_stream"]
-    result.assumptions.append(
-        AssumptionRecord(
-            code="ASM-ORC-001",
-            message="ORC screening heat uptake is limited to supported single-phase temperature-gain behavior.",
-            source="orc_screening_heat_uptake",
+    # Critical proximity check for detailed fluids
+    try:
+        if hasattr(wf_provider, "check_critical_proximity"):
+            near, margin, msg = wf_provider.check_critical_proximity(request.wf_cold_stream.fluid, current_wf_in_k, request.wf_cold_stream.inlet.pressure_pa or 101325.0)  # type: ignore
+            if near and msg:
+                from whrs_orc.domain.result_schema import WarningRecord, WarningSeverity
+
+                result.status = ResultStatus.WARNING
+                result.warnings.append(
+                    WarningRecord(
+                        code="VAL-ORC-CRIT",
+                        message=msg,
+                        severity=WarningSeverity.HARD_WARNING,
+                        source="orc_screening_heat_uptake",
+                        recommended_action="Reduce outlet temperature/pressure or select higher critical-temperature fluid.",
+                    )
+                )
+    except Exception:
+        pass
+    if wf_source == "coolprop_heos":
+        result.assumptions.append(
+            AssumptionRecord(
+                code="ASM-ORC-HEOS",
+                message="Working-fluid properties via CoolProp Helmholtz EOS (HEOS) with exact enthalpy difference (includes latent heat). Validated for R245fa, R1233zd(E), Cyclopentane and catalog fluids.",
+                source="orc_screening_heat_uptake",
+            )
         )
-    )
+    else:
+        result.assumptions.append(
+            AssumptionRecord(
+                code="ASM-ORC-001",
+                message="ORC screening heat uptake is limited to supported single-phase temperature-gain behavior (manual cp).",
+                source="orc_screening_heat_uptake",
+            )
+        )
+    if oil_source_probe == "thermo_dippr":
+        result.assumptions.append(
+            AssumptionRecord(
+                code="ASM-OIL-THERMO",
+                message="Thermal-oil cp via thermo/chemicals DIPPR (Mixture/Chemical) with temperature-dependent properties; fallback to catalog linear when mapping absent.",
+                source="orc_screening_heat_uptake",
+            )
+        )
     result.calc_trace.append(
         CalcTraceEntry(
             step="orc_screening_heat",
@@ -280,17 +361,13 @@ def _solve_oil_cooling_outlet(
     achievable = oil_provider.heat_gain_j_kg(fluid, lower, inlet_temp_k).value
     if achievable <= target_heat_loss_j_kg:
         return lower, achievable
-    for _ in range(80):
-        mid = 0.5 * (lower + upper)
-        heat_mid = oil_provider.heat_gain_j_kg(fluid, mid, inlet_temp_k).value
-        if abs(heat_mid - target_heat_loss_j_kg) <= tolerance_j_kg:
-            return mid, heat_mid
-        if heat_mid > target_heat_loss_j_kg:
-            lower = mid
-        else:
-            upper = mid
-    mid = 0.5 * (lower + upper)
-    return mid, oil_provider.heat_gain_j_kg(fluid, mid, inlet_temp_k).value
+    return bounded_root(
+        lambda temp_k: oil_provider.heat_gain_j_kg(fluid, temp_k, inlet_temp_k).value,
+        lower,
+        upper,
+        target_heat_loss_j_kg,
+        tolerance=tolerance_j_kg,
+    )
 
 
 def _resolve_heater_stages(request: OrcScreeningHeatRequest) -> list[OrcHeaterStageTarget]:

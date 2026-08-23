@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 from whrs_orc import __version__
+from whrs_orc.domain.models import PropertyBackend
 from whrs_orc.equipment.contracts import BoilerDesignDriver, BoilerMode, OrcScreeningHeatMode, OrcScreeningPowerMode, ThermalOilLoopMode
 from whrs_orc.solvers.screening_case import OrcHeaterStageInput, ScreeningCaseInputs
 
@@ -21,6 +22,17 @@ class SavedCaseDocument:
     note: str | None = None
 
 
+CURRENT_SCHEMA_VERSION = "1.1"
+SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1")
+
+
+class SavedCaseVersionError(Exception):
+    def __init__(self, version: str, supported: tuple[str, ...]) -> None:
+        self.version = version
+        self.supported = supported
+        super().__init__(f"Unsupported saved-case schema version `{version}`; supported: {', '.join(supported)}.")
+
+
 def build_saved_case_document(
     case: ScreeningCaseInputs,
     *,
@@ -30,13 +42,42 @@ def build_saved_case_document(
 ) -> SavedCaseDocument:
     timestamp = saved_at_utc or datetime.now(UTC)
     return SavedCaseDocument(
-        schema_version="1.0",
+        schema_version=CURRENT_SCHEMA_VERSION,
         saved_at_utc=timestamp.isoformat(),
         app_version=__version__,
         case_inputs=case,
         source_label=source_label,
         note=note,
     )
+
+
+def upgrade_saved_case_payload(payload: dict[str, object]) -> tuple[dict[str, object], list[str]]:
+    version = str(payload.get("schema_version", "1.0"))
+    if version not in SUPPORTED_SCHEMA_VERSIONS:
+        raise SavedCaseVersionError(version, SUPPORTED_SCHEMA_VERSIONS)
+    notes: list[str] = []
+    case_inputs = payload.get("case_inputs")
+    if not isinstance(case_inputs, dict):
+        return dict(payload), notes
+    if version == "1.0":
+        _defaults = {
+            "motor_efficiency": None,
+            "pump_orc_power_w": 0.0,
+            "pump_oil_power_w": 0.0,
+            "auto_feed_oil_pump": True,
+            "fan_acc_power_w": 0.0,
+            "aux_power_w": 0.0,
+            "fuel_sulfur_ppm": None,
+            "so3_ppm": None,
+        }
+        for key, default in _defaults.items():
+            if key not in case_inputs:
+                case_inputs[key] = default
+                notes.append(f"Field `{key}` missing in schema 1.0; filled with default `{default}`.")
+        payload = dict(payload)
+        payload["case_inputs"] = case_inputs
+        payload["schema_version"] = CURRENT_SCHEMA_VERSION
+    return payload, notes
 
 
 def write_saved_case(
@@ -71,8 +112,12 @@ def saved_case_to_dict(document: SavedCaseDocument) -> dict[str, object]:
 
 
 def saved_case_from_dict(payload: dict[str, object]) -> SavedCaseDocument:
+    version = str(payload.get("schema_version", "1.0"))
+    if version not in SUPPORTED_SCHEMA_VERSIONS:
+        raise SavedCaseVersionError(version, SUPPORTED_SCHEMA_VERSIONS)
+    payload, _notes = upgrade_saved_case_payload(payload)
     return SavedCaseDocument(
-        schema_version=str(payload.get("schema_version", "1.0")),
+        schema_version=str(payload["schema_version"]),
         saved_at_utc=str(payload["saved_at_utc"]),
         app_version=str(payload["app_version"]),
         source_label=payload.get("source_label"),
@@ -102,6 +147,7 @@ def _case_inputs_to_dict(case: ScreeningCaseInputs) -> dict[str, object]:
             }
             for component_id, fraction in case.exhaust_components
         ],
+        "exhaust_backend_id": case.exhaust_backend_id.value,
         "exhaust_mass_flow_kg_s": case.exhaust_mass_flow_kg_s,
         "exhaust_inlet_temp_c": case.exhaust_inlet_temp_c,
         "exhaust_outlet_temp_c": case.exhaust_outlet_temp_c,
@@ -140,6 +186,14 @@ def _case_inputs_to_dict(case: ScreeningCaseInputs) -> dict[str, object]:
         "orc_power_mode": case.orc_power_mode.value,
         "eta_orc_gross_target": case.eta_orc_gross_target,
         "gross_electric_power_target_w": case.gross_electric_power_target_w,
+        "motor_efficiency": case.motor_efficiency,
+        "pump_orc_power_w": case.pump_orc_power_w,
+        "pump_oil_power_w": case.pump_oil_power_w,
+        "auto_feed_oil_pump": case.auto_feed_oil_pump,
+        "fan_acc_power_w": case.fan_acc_power_w,
+        "aux_power_w": case.aux_power_w,
+        "fuel_sulfur_ppm": case.fuel_sulfur_ppm,
+        "so3_ppm": case.so3_ppm,
     }
 
 
@@ -155,6 +209,7 @@ def _case_inputs_from_dict(payload: dict[str, object]) -> ScreeningCaseInputs:
             (str(item["component_id"]), float(item["fraction"]))
             for item in payload["exhaust_components"]
         ],
+        exhaust_backend_id=PropertyBackend(str(payload.get("exhaust_backend_id", PropertyBackend.AUTO.value))),
         exhaust_mass_flow_kg_s=float(payload["exhaust_mass_flow_kg_s"]),
         exhaust_inlet_temp_c=float(payload["exhaust_inlet_temp_c"]),
         exhaust_outlet_temp_c=float(payload["exhaust_outlet_temp_c"]) if payload.get("exhaust_outlet_temp_c") is not None else None,
@@ -195,4 +250,12 @@ def _case_inputs_from_dict(payload: dict[str, object]) -> ScreeningCaseInputs:
         orc_power_mode=OrcScreeningPowerMode(str(payload["orc_power_mode"])),
         eta_orc_gross_target=float(payload["eta_orc_gross_target"]),
         gross_electric_power_target_w=float(payload["gross_electric_power_target_w"]),
+        motor_efficiency=float(payload["motor_efficiency"]) if payload.get("motor_efficiency") is not None else None,
+        pump_orc_power_w=float(payload.get("pump_orc_power_w", 0.0)),
+        pump_oil_power_w=float(payload.get("pump_oil_power_w", 0.0)),
+        auto_feed_oil_pump=bool(payload.get("auto_feed_oil_pump", True)),
+        fan_acc_power_w=float(payload.get("fan_acc_power_w", 0.0)),
+        aux_power_w=float(payload.get("aux_power_w", 0.0)),
+        fuel_sulfur_ppm=float(payload["fuel_sulfur_ppm"]) if payload.get("fuel_sulfur_ppm") is not None else None,
+        so3_ppm=float(payload["so3_ppm"]) if payload.get("so3_ppm") is not None else None,
     )

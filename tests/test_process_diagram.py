@@ -10,6 +10,7 @@ SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from whrs_orc.domain.models import PropertyBackend
 from whrs_orc.equipment.contracts import BoilerMode, OrcScreeningHeatMode, OrcScreeningPowerMode, ThermalOilLoopMode
 from whrs_orc.solvers.screening_case import ScreeningCaseInputs, run_screening_case
 from whrs_orc.ui.presets import DEFAULT_EXHAUST_COMPOSITION
@@ -29,10 +30,12 @@ class ProcessDiagramTests(unittest.TestCase):
                 case_name="diagram-case",
                 boiler_mode=BoilerMode.PERFORMANCE,
                 exhaust_components=DEFAULT_EXHAUST_COMPOSITION,
+                exhaust_backend_id=PropertyBackend.CORRELATION,
                 exhaust_mass_flow_kg_s=10.0,
                 exhaust_inlet_temp_c=500.0,
                 exhaust_outlet_temp_c=200.0,
                 oil_name="Manual Oil",
+                oil_cp_const_j_kg_k=2200.0,
                 oil_mass_flow_kg_s=20.0,
                 oil_inlet_temp_c=175.0,
                 oil_outlet_temp_c=250.0,
@@ -49,7 +52,7 @@ class ProcessDiagramTests(unittest.TestCase):
         self.assertEqual(snapshot.boiler.status, "success")
         self.assertIn("Q ", snapshot.boiler.primary_text)
         self.assertIn("eta ", snapshot.generator.secondary_text)
-        self.assertIn("Gross electric output", snapshot.headline)
+        self.assertIn("Net electric output", snapshot.headline)
         self.assertEqual(status_color(snapshot.generator.status), "#2e8b57")
 
 

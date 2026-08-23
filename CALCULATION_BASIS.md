@@ -251,6 +251,47 @@ Detailed cycle formulas will be frozen later, but the reporting basis should rem
 - `P_gross_electric = eta_mech_gen * W_turbine`
 - `P_net_electric = P_gross_electric - P_pump - P_aux`
 
+### 7A. Screening net-power accounting
+
+`P_gross_electric` is defined at the generator terminals. Therefore:
+
+`P_net_electric = P_gross_electric - P_pump_orc/eta_motor - P_pump_oil - P_fan_acc - P_aux`
+
+No additional generator-efficiency multiplication is applied; multiplying the generator-terminal power again by `eta_gen` would double count the generator loss. Every default parasitic efficiency or power value is reported as an explicit assumption record, never silently assumed.
+
+`eta_system_net = P_net_electric / Q_exhaust_available`
+
+### 8. Waste heat boiler Q-T segmentation
+
+The boiler transfers are discretized into `N` equal-heat segments (N = 20 in the first implementation). For each segment boundary:
+
+- hot-side temperature is solved from the gas heat-release integral
+- cold-side temperature is solved from the oil heat-gain integral
+
+The minimum hot-cold approach is evaluated on the internal pinch profile:
+
+`Delta_T_pinch,min = min_i (T_gas(Q_i) - T_oil(Q_i))`
+
+The terminal-approach check alone is not sufficient when heat capacities vary nonlinearly with temperature. The discretized `Q-T` profile is exposed in the boiler result metadata for reporting and UI plotting.
+
+Design drivers based on the segment profile:
+
+- `MINIMUM_PINCH_APPROACH`: solve the oil outlet (or transferred heat) so that `Delta_T_pinch,min` equals the requested target.
+- `TARGET_UA`: `UA = sum_i Q_i / LMTD_i`; solve so the segment-based `UA` equals the requested target.
+
+### 9. Exhaust dew-point guardrails
+
+- Water dew point: `P_H2O = y_H2O * P_exhaust`; `T_dew` is computed from the Antoine equation for water (0-100 C) inverted on partial pressure.
+- Acid dew point: gated behind an explicit fuel-sulfur or SO3 input; implemented with the Halstead-Hastings empirical correlation `T_adp_C = 255.0 + 27.6*log10(P_H2O) + 18.7*log10(P_SO3)` with partial pressures in atmospheres. When only `fuel_sulfur_ppm` is given, a screening SO3 volume fraction is estimated as `so3_ppm = fuel_sulfur_ppm * 0.05` (5% sulfur-to-SO3 conversion) and reported as an explicit assumption.
+- If the resolved stack temperature falls below either dew point, the result raises `VAL-STACK-DEW` as a WARNING (never a blocked state), with operator guidance.
+- When no H2O mole fraction is available in the exhaust composition, the water dew-point check is skipped with an explicit assumption; the acid check is skipped when neither sulfur input is provided.
+
+### 10. Rough exchanger sizing and oil film temperature
+
+`A_approx = Q_transferred / (U_typical * LMTD)` is an indicative screening estimate based on a typical overall heat-transfer coefficient (`U_default ~= 40 W/m2/K`). It is reported with an explicit assumption (`ASM-BOILER-UA`) and is not a substitute for a detailed design.
+
+When the thermal-oil catalog carries a maximum film temperature, a film-temperature estimate `T_film ~= (T_exhaust_in + T_oil_out) / 2` is checked and a WARNING (`VAL-OIL-FILM`) is raised on exceedance.
+
 ## Required validation rules
 
 Always validate at least:
@@ -272,6 +313,9 @@ Preferred direction:
 - exhaust gas mixture: `Cantera` or another validated mixture-capable path
 - working fluid and many pure-fluid states: `CoolProp`
 - supporting engineering correlations and constants: `thermo`, `chemicals`, `ht`
+
+The deterministic `CORRELATION` fallback for exhaust mixtures uses NASA Glenn
+7-coefficient polynomials (McBride et al., TP-2002-211556): `cp/R = a1 + a2*T + a3*T^2 + a4*T^3 + a5*T^4`, per component, with a low/high temperature switch at 1000 K, then molar-weight averaging over the composition. The source label is `correlation_nasa7`. Benchmarks and pinned regression tests run on this path so results are reproducible without any external property package.
 
 Do not lock the whole application to a single property tool if that tool is weak for one part of the plant.
 

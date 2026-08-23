@@ -64,6 +64,7 @@ class BoilerConstraints:
     min_pinch_delta_t_k: float | None = None
     max_closure_fraction: float = 0.03
     max_oil_bulk_temp_k: float | None = None
+    u_typical_w_m2k: float = 40.0
 
 
 @dataclass(slots=True)
@@ -136,5 +137,10 @@ class OrcScreeningPowerRequest:
     eta_orc_gross_target: float | None = None
     gross_electric_power_target_w: float | None = None
     q_exhaust_available_w: float | None = None
+    motor_efficiency: float | None = None
+    pump_orc_power_w: float = 0.0
+    pump_oil_power_w: float = 0.0
+    fan_acc_power_w: float = 0.0
+    aux_power_w: float = 0.0
     parameters: dict[str, Any] = field(default_factory=dict)
     case_context: dict[str, Any] = field(default_factory=dict)

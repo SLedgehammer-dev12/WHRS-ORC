@@ -14,10 +14,57 @@ from whrs_orc.domain.models import FluidKind, FluidSpec, ProcessStream, Property
 from whrs_orc.domain.result_schema import ResultStatus
 from whrs_orc.equipment.contracts import ThermalOilLoopMode, ThermalOilLoopRequest
 from whrs_orc.equipment.thermal_oil_loop import solve_thermal_oil_loop
+from whrs_orc.properties.thermal_oil_properties import ThermalOilPropertyProvider
 
 
 def c_to_k(temp_c: float) -> float:
     return temp_c + 273.15
+
+
+class ThermalOilCatalogTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.provider = ThermalOilPropertyProvider()
+
+    def test_catalog_record_exposes_transport_payloads(self) -> None:
+        record = self.provider.metadata(FluidSpec(fluid_id="therminol_66", display_name="Therminol 66", kind=FluidKind.THERMAL_OIL))
+        self.assertIsNotNone(record)
+        self.assertIsNotNone(record.get("viscosity_cst_40c"))
+        self.assertIsNotNone(record.get("thermal_conductivity_w_mk"))
+        self.assertIsNotNone(record.get("p_sat_pa_at_max_bulk_temp"))
+        self.assertIsNotNone(record.get("max_film_temp_c"))
+
+    def test_dynamic_viscosity_decreases_with_temperature(self) -> None:
+        fluid = FluidSpec(
+            fluid_id="therminol_66",
+            display_name="Therminol 66",
+            kind=FluidKind.THERMAL_OIL,
+            property_model=PropertyModelSpec(backend_id=PropertyBackend.CORRELATION),
+        )
+        cold = self.provider.dynamic_viscosity_pa_s(fluid, c_to_k(120.0))
+        hot = self.provider.dynamic_viscosity_pa_s(fluid, c_to_k(300.0))
+        self.assertIsNotNone(cold)
+        self.assertIsNotNone(hot)
+        self.assertGreater(cold, hot)
+
+    def test_conductivity_and_film_limit_returned(self) -> None:
+        fluid = FluidSpec(
+            fluid_id="therminol_66",
+            display_name="Therminol 66",
+            kind=FluidKind.THERMAL_OIL,
+            property_model=PropertyModelSpec(backend_id=PropertyBackend.CORRELATION),
+        )
+        self.assertGreater(self.provider.thermal_conductivity_w_mk(fluid), 0.0)
+        self.assertGreater(self.provider.max_film_temp_k(fluid), c_to_k(345.0))
+
+    def test_unknown_oil_returns_none(self) -> None:
+        fluid = FluidSpec(
+            fluid_id="nope_oil",
+            display_name="Nope Oil",
+            kind=FluidKind.THERMAL_OIL,
+            property_model=PropertyModelSpec(backend_id=PropertyBackend.MANUAL, payload={"cp_const_j_kg_k": 2200.0}),
+        )
+        self.assertIsNone(self.provider.dynamic_viscosity_pa_s(fluid, c_to_k(200.0)))
+        self.assertIsNone(self.provider.thermal_conductivity_w_mk(fluid))
 
 
 def build_oil_stream(temp_c: float, *, name: str) -> ProcessStream:

@@ -91,6 +91,9 @@ def _build_headline(
         if envelope is not None and envelope.blocked_state.blocked:
             return f"Blocked at {envelope.model_name}: {envelope.blocked_state.reason}"
     if orc_power is not None and orc_power.status in {ResultStatus.SUCCESS, ResultStatus.WARNING}:
+        net_power = orc_power.values.get("net_electric_power_w")
+        if net_power is not None:
+            return f"Net electric output: {_format_power(net_power.value_si)}"
         gross_power = orc_power.values.get("gross_electric_power_w")
         if gross_power is not None:
             return f"Gross electric output: {_format_power(gross_power.value_si)}"
@@ -150,9 +153,10 @@ def _build_generator_stage(orc_power: ResultEnvelope | None) -> DiagramStage:
         return DiagramStage("Generator", "Gross power pending", "", "idle")
     if orc_power.blocked_state.blocked:
         return _blocked_stage("Generator", orc_power)
-    power_text = _metric_text(orc_power, "gross_electric_power_w", _format_power)
+    gross_text = _metric_text(orc_power, "gross_electric_power_w", _format_power)
+    net_text = _metric_text(orc_power, "net_electric_power_w", _format_power, fallback="n/a")
     eff_text = _metric_text(orc_power, "eta_orc_gross", _format_percent)
-    return DiagramStage("Generator", f"Pgross {power_text}", f"eta {eff_text}", _stage_status(orc_power))
+    return DiagramStage("Generator", f"Pgross {gross_text}", f"Pnet {net_text} | eta {eff_text}", _stage_status(orc_power))
 
 
 def _build_regenerator_stage(orc_heat: ResultEnvelope | None) -> DiagramStage:
@@ -171,8 +175,8 @@ def _build_condenser_stage(orc_power: ResultEnvelope | None) -> DiagramStage:
         return DiagramStage("Air Condenser", "System eta pending", "", "idle")
     if orc_power.blocked_state.blocked:
         return _blocked_stage("Air Condenser", orc_power)
-    system_eta = _metric_text(orc_power, "eta_system_gross", _format_percent, fallback="n/a")
-    return DiagramStage("Air Condenser", f"eta sys {system_eta}", "Air cooled sink", _stage_status(orc_power))
+    system_eta = _metric_text(orc_power, "eta_system_net", _format_percent, fallback="n/a")
+    return DiagramStage("Air Condenser", f"eta sys net {system_eta}", "Air cooled sink", _stage_status(orc_power))
 
 
 def _build_organic_pump_stage(orc_power: ResultEnvelope | None) -> DiagramStage:

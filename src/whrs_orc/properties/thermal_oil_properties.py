@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from whrs_orc.domain.models import FluidLimitSpec, FluidSpec
 from whrs_orc.properties.catalog import THERMAL_OIL_BY_NAME, find_thermal_oil_record
+from whrs_orc.solvers.numeric import bounded_root
 
 
 def _temp_c(temp_k: float) -> float:
@@ -12,6 +13,25 @@ def _temp_c(temp_k: float) -> float:
 
 def _temp_k(temp_c: float) -> float:
     return temp_c + 273.15
+
+
+def _walther_viscosity_cst(record: dict[str, object], temp_k: float) -> float | None:
+    v40 = record.get("viscosity_cst_40c")
+    v100 = record.get("viscosity_cst_100c")
+    if v40 is None or v100 is None or float(v40) <= 0.0 or float(v100) <= 0.0:
+        return None
+    import math
+
+    def loglog(viscosity: float) -> float:
+        return math.log10(math.log10(viscosity + 0.7))
+
+    t_40_k = 313.15
+    t_100_k = 373.15
+    slope = (loglog(float(v100)) - loglog(float(v40))) / (math.log10(t_100_k) - math.log10(t_40_k))
+    intercept = loglog(float(v40)) - slope * math.log10(t_40_k)
+    temp_k_clamped = max(t_40_k, temp_k)
+    viscosity_cst = 10.0 ** (10.0 ** (intercept + slope * math.log10(temp_k_clamped))) - 0.7
+    return max(viscosity_cst, 0.1)
 
 
 def _evaluate_linear_cp(cp_a: float, cp_b: float, temp_c: float) -> float:
@@ -70,7 +90,38 @@ class ThermalOilPropertyProvider:
         return FluidLimitSpec(
             min_bulk_temp_k=_temp_k(float(record["t_min_c"])) if record.get("t_min_c") is not None else None,
             max_bulk_temp_k=_temp_k(float(record["max_bulk_temp_c"])) if record.get("max_bulk_temp_c") is not None else None,
+            max_film_temp_k=_temp_k(float(record["max_film_temp_c"])) if record.get("max_film_temp_c") is not None else None,
         )
+
+    def dynamic_viscosity_pa_s(self, fluid: FluidSpec, temp_k: float) -> float | None:
+        record = self.metadata(fluid)
+        if record is None:
+            return None
+        viscosity_cst = _walther_viscosity_cst(record, temp_k)
+        if viscosity_cst is None:
+            return None
+        density = self.density_kg_m3(fluid)
+        if density is None:
+            return None
+        return viscosity_cst * density * 1.0e-6
+
+    def thermal_conductivity_w_mk(self, fluid: FluidSpec) -> float | None:
+        record = self.metadata(fluid)
+        if record is None or record.get("thermal_conductivity_w_mk") is None:
+            return None
+        return float(record["thermal_conductivity_w_mk"])
+
+    def vapor_pressure_pa(self, fluid: FluidSpec) -> float | None:
+        record = self.metadata(fluid)
+        if record is None or record.get("p_sat_pa_at_max_bulk_temp") is None:
+            return None
+        return float(record["p_sat_pa_at_max_bulk_temp"])
+
+    def max_film_temp_k(self, fluid: FluidSpec) -> float | None:
+        record = self.metadata(fluid)
+        if record is None or record.get("max_film_temp_c") is None:
+            return None
+        return _temp_k(float(record["max_film_temp_c"]))
 
     def cp_j_kg_k(self, fluid: FluidSpec, temp_k: float) -> PropertyResolution:
         payload = fluid.property_model.payload
@@ -117,16 +168,11 @@ class ThermalOilPropertyProvider:
         if achievable <= target_heat_gain_j_kg:
             return upper, achievable
 
-        for _ in range(80):
-            mid = 0.5 * (lower + upper)
-            heat_mid = self.heat_gain_j_kg(fluid, inlet_temp_k, mid).value
-            if abs(heat_mid - target_heat_gain_j_kg) <= tolerance_j_kg:
-                return mid, heat_mid
-            if heat_mid < target_heat_gain_j_kg:
-                lower = mid
-            else:
-                upper = mid
-
-        mid = 0.5 * (lower + upper)
-        return mid, self.heat_gain_j_kg(fluid, inlet_temp_k, mid).value
+        return bounded_root(
+            lambda temp_k: self.heat_gain_j_kg(fluid, inlet_temp_k, temp_k).value,
+            lower,
+            upper,
+            target_heat_gain_j_kg,
+            tolerance=tolerance_j_kg,
+        )
 

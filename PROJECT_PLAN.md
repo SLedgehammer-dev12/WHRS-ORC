@@ -12,6 +12,40 @@ The plant boundary is:
 - ORC turbine-generator
 - optional auxiliaries and net-power accounting
 
+## Delivery status
+
+Implemented phases (see "Architecture phases" below):
+
+- Phase 0: planning docs and skills
+- Phase 1: engineering basis, deterministic CORRELATION property path with NASA-7 coefficients
+- Phase 2: domain contracts (streams, state points, fluids, warnings, blocked states)
+- Phase 3: exhaust source, Q-T segment boiler, thermal-oil loop, ORC heat uptake
+- Phase 4: ORC gross/net power block with explicit parasitics and assumption records
+- Phase 5: scenario, sensitivity, and comparison study engine with markdown report export
+- Phase 6 (partial): quick screening Tk UI with flowsheet, KPI cards, assumptions/guidance panels, Q-T diagram plot, and study-workflow UI (benchmark comparison + sensitivity dialog)
+- Phase 7: reporting and logging hardening
+  - saved-case persistence hardening (schema version 1.1, compat/migration rules, all inputs serialized including net-power/dew-point fields)
+  - structured run logging review (model versions, property backend, run status; JSONL reader + summary)
+  - report polish (net-power KPIs, model-version + backend traceability, aggregate warnings/assumptions appendix)
+- Phase 8: verification and release hardening
+  - deterministic regression pins and hand-calculable known-case validation (`tests/test_known_case_validation.py`)
+  - `RELEASE_CHECKLIST.md` release gate
+- Optional-work round:
+  - batch scenario runner CLI (`run_study.py`) + demo grid (19 scenarios)
+  - run-log viewer in the Tk app
+  - stage hover/popover tooltips on the process diagram
+  - fixed latent GUI bugs (`k_to_c` import, `self.root` parent)
+  - interpreted 19-scenario study saved under `data/studies/`
+
+Still open:
+
+- Phase 6 (remainder): full detailed flowsheet workspace redesign
+- Running the release checklist end-to-end and cutting the next release tag
+
+Working convention: every user-facing KPI is traceable to an equation; every
+default parasitic value and property fallback is surfaced as an explicit
+assumption or warning record.
+
 ## Product pillars
 
 - Calculation correctness first
@@ -81,6 +115,7 @@ First-release ORC scope decision:
   - target transferred power
   - exchanger effectiveness or UA
   - minimum pinch approach
+- Live Q-T pinch profile plot fed by the discretized boiler segment analysis
 
 ### 5. Reporting
 - Engineering summary report
@@ -127,6 +162,7 @@ First-release ORC scope decision:
 
 ### Phase 4 - ORC power block
 - Implement screening gross-power estimation from absorbed heat.
+- Add net-power parasitics package: `P_net_electric = P_gross_electric - P_pump_orc/eta_motor - P_pump_oil - P_fan_acc - P_aux` with explicit assumption records (no hidden efficiency assumptions).
 - Later extend to turbine, pump, generator, condenser placeholder, and optional recuperator.
 - Separate gross-power and net-power reporting as detail grows.
 

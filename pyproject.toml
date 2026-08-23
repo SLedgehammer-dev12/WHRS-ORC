@@ -4,10 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "whrs-orc"
-version = "0.2.0"
+version = "0.3.0"
 description = "Calculation-first WHRS ORC screening application for gas turbine exhaust heat recovery."
 readme = "README.md"
 requires-python = ">=3.12"
+dependencies = [
+  "CoolProp>=6.6",
+  "thermo>=0.2",
+  "chemicals>=1.1",
+  "ht>=1.0",
+  "fluids>=1.0",
+  "scipy>=1.11",
+  "numpy>=1.26",
+  "pandas>=2.0",
+]
 authors = [
   { name = "OpenAI Codex with project owner" }
 ]

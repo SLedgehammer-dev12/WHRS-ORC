@@ -93,6 +93,105 @@
   - `.gitignore`
   - `pyproject.toml`
 
+## Changed in the deterministic baseline round (Faz 0-8 delivery)
+
+- Consolidated repeated bisection solvers into `src/whrs_orc/solvers/numeric.py::bounded_root` (scipy `brentq` with bisection fallback); refactored 5 call sites to use it; added `tests/test_numeric.py`.
+- Rewrote `src/whrs_orc/equipment/waste_heat_boiler.py` (MODEL_VERSION 0.2.0) around an N=20 equal-heat Q-T segmentation with internal pinch detection, `qt_profile` metadata, `ua_total_w_k`, and the `MINIMUM_PINCH_APPROACH` + `TARGET_UA` design drivers.
+- Extended `src/whrs_orc/equipment/orc_screening_power.py` (0.2.0) and `equipment/contracts.py` with parasitic loads, motor efficiency, and net power accounting (`P_net = P_gross - P_pump_orc/eta_motor - P_pump_oil - P_fan_acc - P_aux`, no `eta_gen` term).
+- Extended `solvers/screening_case.py` with `motor_efficiency`, parasitic power inputs, auto-fed loop pump power, `fuel_sulfur_ppm`, and `so3_ppm`.
+- Added `src/whrs_orc/properties/dew_point.py` (water Antoine dew point, Halstead-Hastings acid dew point, 5% SO3 estimate) with a WARNING-only `VAL-STACK-DEW` stack check.
+- Enriched `data/fluids/thermal_oils.json` (37 records) with viscosity, conductivity, saturation-pressure, and film-temperature payloads; added provider accessors in `thermal_oil_properties.py` (Walther interpolation).
+- Added rough sizing `a_approx_m2 = ua_total / u_typical` (default U=40) with `ASM-BOILER-UA`, and oil film-temperature check `VAL-OIL-FILM`.
+- Added `src/whrs_orc/ui/qt_plot.py` and a "Q-T Diyagram" button in `tk_app.py` (matplotlib figure with text fallback).
+- Added NASA Glenn 7-coefficient (McBride TP-2002-211556) heat-capacity data to `data/fluids/exhaust_components.json` (`nasa7_low`/`nasa7_high`, 1000 K switch) and the `correlation_nasa7` evaluation in `exhaust_properties.py`; linear `cp_a`/`cp_b` fallback retained for records without NASA-7 data.
+- Added `STANDARDS_MAPPING.md` (reference/deviation table, no compliance claims).
+- Updated UI (`process_diagram.py`, `operator_guidance.py`, `equipment_details.py`, `tk_app.py`) to surface net power, net system efficiency, and parasitic totals.
+- Added tests: `test_numeric.py`, `test_orc_screening_power.py`, `test_dew_point.py`, `test_qt_plot.py`, `test_nasa7.py`; rewrote `test_thermal_oil_loop.py`; extended `test_screening_case.py` and `test_waste_heat_boiler.py`.
+
+## Changed in the study-orchestration round (Phase 5)
+
+- Added `src/whrs_orc/solvers/study.py`:
+  - `STUDY_KPI_KEYS` canonical plant KPI set (heat, UA, pinch, power, system efficiencies).
+  - `ScenarioDefinition`/`ScenarioRun`/`StudyResult` for running and comparing named cases.
+  - `SensitivitySpec`/`run_sensitivity` for one-dimensional parameter sweeps on `ScreeningCaseInputs` fields.
+  - `compare_scenarios` producing per-KPI absolute/percent deltas against a reference run.
+  - Failing sweep points are collected as ERROR rows rather than raised.
+- Added `src/whrs_orc/reporting/study_report.py`: Markdown export for study, sensitivity, and comparison tables.
+- Added `tests/test_study.py` (9 tests).
+
+## Changed in the study-UI round (Phase 6 slice)
+
+- Added `src/whrs_orc/ui/study_presenter.py` (pure, testable helpers):
+  - `SENSITIVITY_PARAM_OPTIONS` curated parameter list with default ranges.
+  - `build_sensitivity_values`, benchmark scenario builders, comparison and
+    sensitivity markdown builders.
+- Wired the study engine into `tk_app.py`:
+  - "Benchmark Karsilastir" button: runs the current form against the three
+    benchmark cases and shows a per-KPI delta comparison window with markdown save.
+  - "Hassasiyet" dialog: select a parameter, min/max/points, run the sweep,
+    view the markdown table, and save the report.
+- Added `tests/test_study_presenter.py` (7 tests).
+
+## Changed in the reporting/logging/persistence round (Phase 7)
+
+- `persistence/saved_cases.py`:
+  - Saved-case schema bumped to `1.1` (`CURRENT_SCHEMA_VERSION`) with
+    `SUPPORTED_SCHEMA_VERSIONS`; unknown versions raise `SavedCaseVersionError`.
+  - `upgrade_saved_case_payload` migrates schema 1.0 files in place, filling
+    the missing net-power and dew-point input fields with defaults and
+    returning per-field notes.
+  - All `ScreeningCaseInputs` fields now serialize/deserialize
+    (`motor_efficiency`, `pump_orc_power_w`, `pump_oil_power_w`,
+    `auto_feed_oil_pump`, `fan_acc_power_w`, `aux_power_w`, `fuel_sulfur_ppm`,
+    `so3_ppm`).
+- `logging/run_logger.py`:
+  - Log records gain `run_status`, `exhaust_backend_id`, and per-module
+    `model_versions`.
+  - Added `read_screening_run_log` and `screening_run_log_summary`.
+- `reporting/screening_report.py`:
+  - KPI summary now includes `net_electric_power_w`,
+    `total_parasitic_electric_power_w`, `eta_system_net`, `ua_total_w_k`,
+    `internal_pinch_k`, `a_approx_m2`.
+  - Report meta carries `model_versions` and `exhaust_backend_id`; markdown
+    report gains a "Model Versions" section and a "Warnings & Assumptions
+    Appendix" section.
+  - `_case_inputs_to_dict` now carries the net-power/dew-point input fields.
+- Extended tests: `test_saved_cases.py` (+3), `test_run_logger.py` (+3),
+  `test_screening_report.py` (+3).
+
+## Changed in the verification/release round (Phase 8)
+
+- Added `tests/test_known_case_validation.py` (8 tests + 3 subtests):
+  - Hand-calculable physics checks (energy closure, boiler efficiency =
+    transferred/available, gross power = absorbed*eta, net power =
+    gross - parasitics).
+  - Physical invariant checks (transferred <= available, eta_boiler <= 1,
+    positive approach; high-recovery reports WARNING not blocked).
+  - Deterministic regression pins for `balanced_performance`,
+    `high_recovery_performance`, and `design_efficiency_target`.
+- Added `RELEASE_CHECKLIST.md` documenting the release gate (deterministic
+  baseline, units, warnings/blocked states, reporting/logging/persistence, UI
+  smoke, release metadata, repo hygiene).
+
+## Changed in the optional-work round
+
+- `ui/study_presenter.py`: added `build_demo_study_definitions()` returning a
+  19-scenario grid (3 benchmarks + exhaust-flow, ORC-efficiency, oil-flow
+  sweeps).
+- Added `run_study.py` CLI: runs the demo grid, writes a Markdown study report
+  and JSON payload to `data/studies/`, and prints a summary table.
+- `tk_app.py`: added a "Run Log" viewer (recent JSONL records + summary), and
+  stage hover/popover tooltips on the process diagram.
+- Fixed latent GUI bugs surfaced by the headless virtual run:
+  - `_build_orc_stage_display_rows` used undefined `k_to_c` -> added import.
+  - all six `self.root` Toplevel parents -> `self` (the app is the Tk root).
+- Added `tests/test_study_presenter.py` cases asserting the demo grid >= 10
+  scenarios and that all run without error.
+- Ran a headless "virtual run" of `WHRSOrcApp` (instantiate, solve, fill KPIs,
+  open log viewer, build Q-T figure) without mainloop.
+- Ran the 19-scenario study and wrote an interpreted write-up to
+  `data/studies/INTERPRETATION.md`.
+
 ## Done
 
 - The project now has a calculation-first planning baseline.
@@ -178,15 +277,9 @@
 
 ## Next
 
-- Refine the UI shell with:
-  - richer hover/popover behavior beyond the current click-to-inspect detail card
-  - selection highlighting on the active equipment block
-  - diagram-level handling for remaining advanced inputs if needed
-- Extend the ORC heater train beyond the current screening scope:
-  - evaluate stage-specific pinch or UA targets
-  - decide whether stage inputs should also move directly onto the process schematic
-- Define backward-compatibility rules for future saved-case schema changes.
-- Decide whether export and solve logs should gain richer plant/site metadata.
+- Full detailed flowsheet workspace redesign (Phase 6 remainder).
+- Run the release checklist end-to-end and cut the next release tag.
+- Keep the deterministic CORRELATION/NASA-7 baseline green in every phase (tests also pass with no external property backends installed).
 
 ## Watchouts
 
@@ -197,9 +290,19 @@
 - Keep the UI state logic testable outside `tkinter`; do not bury decision rules only inside widgets.
 - Do not allow a negative exchanger temperature approach to pass as a merely cosmetic warning.
 - Do not mix this project into the large parent dirty worktree; use a nested standalone repo for release work.
-- Keep saved-case schema changes backward-conscious because `.whrs.json` files are now part of the user workflow.
+- Keep saved-case schema changes backward-conscious because `.whrs.json` files are now part of the user workflow (schema 1.1 with migration for 1.0).
+- Matplotlib's TkAgg dialog (`Q-T Diyagram`) fails only in a headless/no-display
+  environment; it works on a real desktop with a Tk display.
 
 ## Tests run
 
-- `python -m unittest discover -s tests`
-- Status: `57 tests passed`
+- `PYTHONPATH=src python3 -m pytest -q`
+- Status: `130 passed, 6 subtests passed in ~10s` (CORRELATION-pinned baseline)
+- Determinism check: the full suite also passes in a simulated environment with
+  `cantera`, `coolprop`, `thermo`, and `chemicals` all disabled (130 passed).
+- GUI smoke: `PYTHONPATH=src python3 -c "import whrs_orc.ui.tk_app"` (OK).
+- Headless virtual run of `WHRSOrcApp` (solve + KPI fill + log viewer + Q-T
+  figure) executed without mainloop.
+- Batch study: `PYTHONPATH=src python3 run_study.py` -> 19 scenarios
+  (9 success, 8 warning, 2 blocked, 0 error), report + JSON + interpretation
+  saved under `data/studies/`.

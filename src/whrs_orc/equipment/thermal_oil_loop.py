@@ -6,12 +6,14 @@ from uuid import uuid4
 from whrs_orc.domain.models import FluidKind, StatePoint
 from whrs_orc.domain.result_schema import AssumptionRecord, CalcTraceEntry, MetricValue, ResultEnvelope, ResultStatus
 from whrs_orc.equipment.contracts import ThermalOilLoopMode, ThermalOilLoopRequest
+from whrs_orc.properties.thermal_oil_detailed import ThermalOilDetailedProvider
 from whrs_orc.properties.thermal_oil_properties import ThermalOilPropertyProvider
+from whrs_orc.solvers.numeric import bounded_root
 from whrs_orc.solvers.validation_rules import ValidationAction, validate_positive_mass_flow, validate_state_temperature
 
 
 MODEL_NAME = "thermal_oil_loop"
-MODEL_VERSION = "0.1.0"
+MODEL_VERSION = "0.2.0"
 
 
 def solve_thermal_oil_loop(
@@ -19,7 +21,11 @@ def solve_thermal_oil_loop(
     *,
     oil_provider: ThermalOilPropertyProvider | None = None,
 ) -> ResultEnvelope:
-    oil_provider = oil_provider or ThermalOilPropertyProvider()
+    if oil_provider is None:
+        try:
+            oil_provider = ThermalOilDetailedProvider()
+        except Exception:
+            oil_provider = ThermalOilPropertyProvider()
 
     if request.oil_supply_stream.fluid.kind is not FluidKind.THERMAL_OIL:
         return _blocked("VAL-KIND-OIL", "Thermal-oil loop requires a thermal-oil supply stream.", request)
@@ -145,17 +151,13 @@ def _solve_cooling_outlet(
     achievable = oil_provider.heat_gain_j_kg(fluid, lower, inlet_temp_k).value
     if achievable <= target_heat_loss_j_kg:
         return lower, achievable
-    for _ in range(80):
-        mid = 0.5 * (lower + upper)
-        heat_mid = oil_provider.heat_gain_j_kg(fluid, mid, inlet_temp_k).value
-        if abs(heat_mid - target_heat_loss_j_kg) <= tolerance_j_kg:
-            return mid, heat_mid
-        if heat_mid > target_heat_loss_j_kg:
-            lower = mid
-        else:
-            upper = mid
-    mid = 0.5 * (lower + upper)
-    return mid, oil_provider.heat_gain_j_kg(fluid, mid, inlet_temp_k).value
+    return bounded_root(
+        lambda temp_k: oil_provider.heat_gain_j_kg(fluid, temp_k, inlet_temp_k).value,
+        lower,
+        upper,
+        target_heat_loss_j_kg,
+        tolerance=tolerance_j_kg,
+    )
 
 
 def _blocked(code: str, reason: str, request: ThermalOilLoopRequest, *, source: str = "thermal_oil_loop") -> ResultEnvelope:

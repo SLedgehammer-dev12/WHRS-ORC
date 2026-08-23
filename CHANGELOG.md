@@ -2,13 +2,27 @@
 
 ## Unreleased
 
-- Added animated flow particles to the live process diagram.
-- Added clickable equipment detail inspection on the schematic.
-- Added pure helper modules for stream motion and equipment-detail rendering.
-- Expanded test coverage for stream-motion math and equipment-detail summaries.
-- Added a multi-stage ORC heater train model with mode-dependent stage inputs.
-- Corrected the thermal-oil routing between boiler and ORC heater in the UI schematic.
-- Added persistence and report payload support for stage-based ORC heater definitions.
+- No unreleased changes.
+
+## 0.3.0 - 2026-08-23
+
+### Faz A - Mandatory CoolProp/thermo/ht Integration & HEOS Accuracy
+
+- **BREAKING (deps):** `CoolProp>=6.6`, `thermo>=0.2`, `chemicals>=1.1`, `ht>=1.0`, `fluids>=1.0`, `scipy`, `numpy`, `pandas` now mandatory in `pyproject.toml` (offline `CORRELATION` fallback preserved for tests).
+- Added `data/fluids/working_fluids.json` catalog with 10 ORC fluids (priority `R245fa`, `R1233zd(E)`, `Cyclopentane`, plus `R123`, `Isopentane`, `n-Pentane`, `Isobutane`, `n-Butane`, `Toluene`, `MM`) with `Tcrit/Pcrit` validated against CoolProp.
+- Added `src/whrs_orc/properties/base.py` DRY helpers (`integrate_trapezoidal`, `payload_float`, `PropertyResolution`).
+- Added `src/whrs_orc/properties/working_fluid_detailed.py` `WorkingFluidDetailedProvider` (CoolProp HEOS, exact `Δh = h(Tout,P)-h(Tin,P)` including latent heat, `P-H` inversion for two-phase dome, `Tsat` handling, critical proximity `VAL-ORC-CRIT` warning, `lru_cache` for dome).
+- Added `src/whrs_orc/properties/thermal_oil_detailed.py` `ThermalOilDetailedProvider` (thermo/chemicals DIPPR `Mixture`/`Chemical` for `Cp`/`rho`/`mu`/`k`, `ht.Nu_conv_internal` HTC, 400kPa liquid pressure handling, caching, fallback to `correlation` when mapping absent).
+- Updated `src/whrs_orc/properties/catalog.py` to load `WORKING_FLUIDS` and `require_backend()` guard.
+- Updated `src/whrs_orc/equipment/orc_screening_heat_uptake.py` to `MODEL_VERSION 0.2.0`, default detailed providers, `wf_enthalpy_gain_j_kg` metric, `ASM-ORC-HEOS`/`ASM-OIL-THERMO` assumptions, enthalpy-traced `calc_trace`.
+- Updated `src/whrs_orc/equipment/waste_heat_boiler.py` and `thermal_oil_loop.py` to default `ThermalOilDetailedProvider` (`MODEL_VERSION 0.2.0`) with 16-segment integration and caching (76s→4.3s per screening case).
+- Updated `src/whrs_orc/solvers/screening_case.py` `_build_working_fluid_stream()` to auto-select `COOLPROP` for catalog fluids (e.g. `r245fa`) and `MANUAL` for `Manual WF`.
+- Updated `src/whrs_orc/ui/presets.py` with HEOS presets for all catalog fluids (R245fa etc.) keeping legacy `* Screening` manual presets for regression.
+- Added `tests/test_working_fluid_detailed.py` (11 tests), `tests/test_thermal_oil_detailed.py` (7 tests), `tests/test_screening_case_detailed.py` (9 tests) covering HEOS enthalpy, dome inversion, critical warnings, oil DIPPR vs correlation, and 5-fluid parametrized screening.
+- **Verification:** Full suite `157 passed, 6 subtests passed in 15.5s` (was 130); 15-flow scenario study evaluated (3 validated benchmarks + 10 Faz A flows) with energy, pinch, closure, dew-point invariants.
+- **Performance:** Boiler `Q-T` + oil `heat_gain` integration cached; full suite 75s→15.5s despite 27 new tests.
+
+## 0.2.0 - 2026-03-30
 
 ## 0.2.0 - 2026-03-30
 

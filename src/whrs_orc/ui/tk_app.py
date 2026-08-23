@@ -15,8 +15,9 @@ from whrs_orc.reporting.screening_report import (
 )
 from whrs_orc.equipment.contracts import BoilerDesignDriver, BoilerMode, OrcScreeningHeatMode, OrcScreeningPowerMode, ThermalOilLoopMode
 from whrs_orc.properties.thermal_oil_properties import ThermalOilPropertyProvider
-from whrs_orc.solvers.screening_case import OrcHeaterStageInput, ScreeningCaseInputs, ScreeningCaseResult, c_to_k, run_screening_case
-from whrs_orc.ui.benchmark_cases import benchmark_display_map, design_target_display_value
+from whrs_orc.solvers.screening_case import OrcHeaterStageInput, ScreeningCaseInputs, ScreeningCaseResult, c_to_k, k_to_c, run_screening_case
+from whrs_orc.solvers.study import ScenarioDefinition, ScenarioRun, SensitivitySpec, StudyResult, compare_scenarios, run_scenarios
+from whrs_orc.ui.benchmark_cases import benchmark_display_map, design_target_display_value, list_benchmark_cases
 from whrs_orc.ui.diagram_units import (
     PROCESS_INPUT_SPECS,
     convert_from_base,
@@ -33,6 +34,7 @@ from whrs_orc.ui.process_diagram import build_empty_process_snapshot, build_proc
 from whrs_orc.ui.presets import DEFAULT_EXHAUST_COMPOSITION, WORKING_FLUID_PRESETS
 from whrs_orc.ui.stream_motion import point_along_polyline, points_from_segments, polyline_length
 from whrs_orc.ui.stream_palette import colors_for_temperature_span, fluid_gradient, gradient_swatch_colors
+from whrs_orc.ui.study_presenter import SENSITIVITY_PARAM_OPTIONS, build_sensitivity_values, sensitivity_markdown
 from whrs_orc.ui.view_model import build_ui_behavior_state
 
 
@@ -514,6 +516,10 @@ class WHRSOrcApp(tk.Tk):
         actions.pack(side="right")
         ttk.Button(actions, text="JSON Bundle Kaydet", command=self._export_case_bundle).pack(side="right")
         ttk.Button(actions, text="Markdown Rapor Kaydet", command=self._export_markdown_report).pack(side="right", padx=(0, 8))
+        ttk.Button(actions, text="Q-T Diyagram", command=self._show_qt_diagram).pack(side="right", padx=(0, 8))
+        ttk.Button(actions, text="Hassasiyet", command=self._run_sensitivity_dialog).pack(side="right", padx=(0, 8))
+        ttk.Button(actions, text="Benchmark Karsilastir", command=self._run_benchmark_comparison).pack(side="right", padx=(0, 8))
+        ttk.Button(actions, text="Run Log", command=self._view_run_log).pack(side="right", padx=(0, 8))
         ttk.Label(parent, textvariable=self.export_status_var, style="Soft.TLabel").pack(anchor="w", pady=(4, 0))
 
         process_strip = ttk.Frame(parent, style="Panel.TFrame", padding=10)
@@ -560,7 +566,8 @@ class WHRSOrcApp(tk.Tk):
             ("eta_boiler", "Boiler Eff."),
             ("q_orc_absorbed_w", "ORC Heat"),
             ("gross_electric_power_w", "Gross Power"),
-            ("eta_system_gross", "System Eff."),
+            ("net_electric_power_w", "Net Power"),
+            ("eta_system_net", "Net Syst. Eff."),
         ]:
             frame = ttk.Frame(cards, style="Card.TFrame", padding=12)
             frame.pack(side="left", fill="both", expand=True, padx=(0, 8))
@@ -2117,7 +2124,32 @@ class WHRSOrcApp(tk.Tk):
             self.process_canvas.itemconfigure(items["primary"], text=stage.primary_text)
             self.process_canvas.itemconfigure(items["secondary"], text=stage.secondary_text)
             self.process_canvas.itemconfigure(items["status"], fill=status_color(stage.status))
+            self._bind_tooltip(items["primary"], f"{key.upper()} | {stage.primary_text} | {stage.secondary_text}")
         self._apply_orc_stage_display()
+
+    def _bind_tooltip(self, canvas_item_id: int, text: str) -> None:
+        if self.process_canvas is None:
+            return
+        canvas = self.process_canvas
+        tooltip: list[tk.Toplevel | None] = [None]
+
+        def show(_event: object) -> None:
+            if tooltip[0] is not None:
+                return
+            window = tk.Toplevel(self)
+            window.wm_overrideredirect(True)
+            window.geometry(f"+{_event.x_root + 12}+{_event.y_root + 12}")
+            label = tk.Label(window, text=text, bg="#17322b", fg="#f4efe2", font=("Segoe UI", 9), padx=8, pady=4)
+            label.pack()
+            tooltip[0] = window
+
+        def hide(_event: object) -> None:
+            if tooltip[0] is not None:
+                tooltip[0].destroy()
+                tooltip[0] = None
+
+        canvas.tag_bind(canvas_item_id, "<Enter>", show)
+        canvas.tag_bind(canvas_item_id, "<Leave>", hide)
 
     def _apply_orc_stage_display(self) -> None:
         if self.process_canvas is None or not self.diagram_orc_stage_items:
@@ -2128,6 +2160,10 @@ class WHRSOrcApp(tk.Tk):
             self.process_canvas.itemconfigure(items["primary"], text=row["primary"])
             self.process_canvas.itemconfigure(items["secondary"], text=row["secondary"])
             self.process_canvas.itemconfigure(items["status"], fill=status_color(row["status"]))
+            self._bind_tooltip(
+                items["primary"],
+                f"{row['title']} | {row['primary']} | {row['secondary']} | status={row['status']}",
+            )
 
     def _build_orc_stage_display_rows(self) -> list[dict[str, str]]:
         if self.last_result is not None and self.last_result.orc_heat_result is not None:
@@ -2230,6 +2266,210 @@ class WHRSOrcApp(tk.Tk):
             self.guidance_text.insert("1.0", guidance_text)
         self.summary_text.insert("1.0", "\n".join(summary_lines) if summary_lines else "No result.")
         self.diagnostics_text.insert("1.0", "\n".join(diagnostics_lines) if diagnostics_lines else "No diagnostics.")
+
+    def _show_qt_diagram(self) -> None:
+        if self.last_result is None or self.last_result.boiler_result is None:
+            messagebox.showwarning("Q-T Diyagram", "Once bir vaka hesaplayin.")
+            return
+        boiler = self.last_result.boiler_result
+        if boiler.blocked_state.blocked or boiler.metadata.get("qt_profile") is None:
+            messagebox.showwarning("Q-T Diyagram", "Bu boiler sonucu icin Q-T profili bulunmuyor.")
+            return
+        from whrs_orc.ui.qt_plot import build_qt_plot, matplotlib_available, qt_profile_table_text
+
+        if not matplotlib_available():
+            text = qt_profile_table_text(boiler)
+            window = tk.Toplevel(self)
+            window.title("Q-T Profil (metin)")
+            text_widget = tk.Text(window, wrap="none", font=("Menlo", 10))
+            text_widget.insert("1.0", text)
+            text_widget.pack(fill="both", expand=True)
+            return
+        try:
+            figure = build_qt_plot(boiler)
+        except RuntimeError as error:
+            messagebox.showwarning("Q-T Diyagram", str(error))
+            return
+        import matplotlib
+
+        matplotlib.use("TkAgg", force=True)
+        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+
+        window = tk.Toplevel(self)
+        window.title("Boiler Q-T Diyagram")
+        canvas = FigureCanvasTkAgg(figure, master=window)
+        canvas.draw()
+        canvas.get_tk_widget().pack(fill="both", expand=True)
+        window.geometry("760x520")
+
+    def _run_benchmark_comparison(self) -> None:
+        try:
+            current = self._build_case_inputs()
+        except Exception as exc:
+            messagebox.showerror("Karsilastirma Hatasi", str(exc))
+            return
+        runs = run_scenarios(
+            [ScenarioDefinition(name=current.case_name or "Current Case", inputs=current)]
+            + [
+                ScenarioDefinition(name=case.display_name, inputs=case.inputs)
+                for case in list_benchmark_cases()
+            ]
+        ).runs
+        self._show_study_window(
+            title="Benchmark Karsilastirma",
+            runs=runs,
+            reference_name=runs[0].name,
+        )
+
+    def _run_sensitivity_dialog(self) -> None:
+        window = tk.Toplevel(self)
+        window.title("Hassasiyet Analizi")
+        window.geometry("640x720")
+        frame = ttk.Frame(window, style="Panel.TFrame", padding=12)
+        frame.pack(fill="both", expand=True)
+
+        ttk.Label(frame, text="Parametre secin", style="PanelTitle.TLabel").pack(anchor="w")
+        param_var = tk.StringVar(value=SENSITIVITY_PARAM_OPTIONS[0].label)
+        combo = ttk.Combobox(frame, textvariable=param_var, values=[option.label for option in SENSITIVITY_PARAM_OPTIONS], state="readonly", style="Accent.TCombobox")
+        combo.pack(fill="x", pady=(4, 8))
+
+        range_row = ttk.Frame(frame, style="Panel.TFrame")
+        range_row.pack(fill="x", pady=(0, 8))
+        min_var = tk.StringVar()
+        max_var = tk.StringVar()
+        steps_var = tk.StringVar(value="5")
+        ttk.Label(range_row, text="Min").pack(side="left")
+        ttk.Entry(range_row, textvariable=min_var, width=10).pack(side="left", padx=(4, 10))
+        ttk.Label(range_row, text="Max").pack(side="left")
+        ttk.Entry(range_row, textvariable=max_var, width=10).pack(side="left", padx=(4, 10))
+        ttk.Label(range_row, text="Nokta").pack(side="left")
+        ttk.Entry(range_row, textvariable=steps_var, width=6).pack(side="left", padx=(4, 0))
+        unit_label = ttk.Label(range_row, text="", style="Soft.TLabel")
+        unit_label.pack(side="left", padx=(8, 0))
+
+        result_text = ScrolledText(frame, wrap="none", font=("Menlo", 9), bg="#fbf7ef", fg="#21312b")
+        result_text.pack(fill="both", expand=True, pady=(8, 8))
+
+        action_row = ttk.Frame(frame, style="Panel.TFrame")
+        action_row.pack(fill="x")
+
+        def refresh_defaults() -> None:
+            option = _selected_option()
+            if option is None:
+                return
+            min_var.set(str(option.default_min))
+            max_var.set(str(option.default_max))
+            steps_var.set(str(option.default_steps))
+            unit_label.configure(text=option.unit_label)
+
+        def _selected_option():
+            for option in SENSITIVITY_PARAM_OPTIONS:
+                if option.label == param_var.get():
+                    return option
+            return None
+
+        def run_study() -> None:
+            option = _selected_option()
+            if option is None:
+                return
+            try:
+                base = self._build_case_inputs()
+                values = build_sensitivity_values(float(min_var.get()), float(max_var.get()), int(steps_var.get()))
+            except Exception as exc:
+                messagebox.showerror("Hassasiyet Hatasi", str(exc))
+                return
+            spec = SensitivitySpec(param_path=option.param_path, values=values, label=option.label)
+            try:
+                markdown = sensitivity_markdown(base, spec)
+            except Exception as exc:
+                messagebox.showerror("Hassasiyet Hatasi", str(exc))
+                return
+            result_text.delete("1.0", "end")
+            result_text.insert("1.0", markdown)
+
+        def save_report() -> None:
+            content = result_text.get("1.0", "end").strip()
+            if not content:
+                messagebox.showinfo("Hassasiyet", "Once analiz calistirin.")
+                return
+            path = filedialog.asksaveasfilename(
+                title="Hassasiyet raporu kaydet",
+                initialdir=str(DEFAULT_CASES_DIR),
+                defaultextension=".md",
+                initialfile=f"sensitivity_{_selected_option().param_path if _selected_option() else 'study'}.md",
+                filetypes=[("Markdown", "*.md"), ("Text", "*.txt"), ("All files", "*.*")],
+            )
+            if not path:
+                return
+            Path(path).write_text(content, encoding="utf-8")
+            self.export_status_var.set(f"Hassasiyet raporu kaydedildi: {Path(path).name}")
+
+        ttk.Button(action_row, text="Calistir", style="Run.TButton", command=run_study).pack(side="right")
+        ttk.Button(action_row, text="Markdown Kaydet", command=save_report).pack(side="right", padx=(0, 8))
+        combo.bind("<<ComboboxSelected>>", lambda _event: refresh_defaults())
+        refresh_defaults()
+
+    def _show_study_window(self, title: str, runs: list[ScenarioRun], reference_name: str) -> None:
+        from whrs_orc.reporting.study_report import comparison_to_markdown, study_to_markdown
+
+        reference = next((run for run in runs if run.name == reference_name), runs[0])
+        others = [run for run in runs if run.name != reference_name]
+        if others:
+            content = comparison_to_markdown(compare_scenarios(reference, others))
+        else:
+            content = study_to_markdown(StudyResult(runs=runs))
+
+        window = tk.Toplevel(self)
+        window.title(title)
+        window.geometry("980x720")
+        frame = ttk.Frame(window, style="Panel.TFrame", padding=10)
+        frame.pack(fill="both", expand=True)
+        text_widget = ScrolledText(frame, wrap="none", font=("Menlo", 9), bg="#fbf7ef", fg="#21312b")
+        text_widget.pack(fill="both", expand=True)
+        text_widget.insert("1.0", content)
+        action_row = ttk.Frame(frame, style="Panel.TFrame")
+        action_row.pack(fill="x", pady=(8, 0))
+
+        def save_report() -> None:
+            path = filedialog.asksaveasfilename(
+                title="Karsilastirma raporu kaydet",
+                initialdir=str(DEFAULT_CASES_DIR),
+                defaultextension=".md",
+                initialfile=f"comparison_{reference_name.replace(' ', '_')}.md",
+                filetypes=[("Markdown", "*.md"), ("Text", "*.txt"), ("All files", "*.*")],
+            )
+            if not path:
+                return
+            Path(path).write_text(content, encoding="utf-8")
+            self.export_status_var.set(f"Karsilastirma raporu kaydedildi: {Path(path).name}")
+
+        ttk.Button(action_row, text="Markdown Kaydet", command=save_report).pack(side="right")
+
+    def _view_run_log(self) -> None:
+        from whrs_orc.logging.run_logger import read_screening_run_log, screening_run_log_summary
+
+        records = read_screening_run_log(DEFAULT_LOG_PATH)
+        summary = screening_run_log_summary(DEFAULT_LOG_PATH)
+        lines = [f"Run log: {DEFAULT_LOG_PATH}", f"Total: {summary.get('total', 0)} | "
+                 f"success: {summary.get('success', 0)} | "
+                 f"warning: {summary.get('warning', 0)} | "
+                 f"blocked: {summary.get('blocked', 0)}", ""]
+        for record in reversed(records[-200:]):
+            lines.append(
+                f"[{record.get('logged_at_utc', '-')}] {record.get('case_name', '-')} | "
+                f"status={record.get('run_status', '-')} | "
+                f"backend={record.get('exhaust_backend_id', '-')} | "
+                f"warnings={record.get('warning_count', 0)}"
+            )
+        content = "\n".join(lines) if records else "No run log records yet."
+        window = tk.Toplevel(self)
+        window.title("Run Log")
+        window.geometry("820x560")
+        frame = ttk.Frame(window, style="Panel.TFrame", padding=10)
+        frame.pack(fill="both", expand=True)
+        text_widget = ScrolledText(frame, wrap="none", font=("Menlo", 9), bg="#fbf7ef", fg="#21312b")
+        text_widget.pack(fill="both", expand=True)
+        text_widget.insert("1.0", content)
 
     def _build_input_snapshot(self, case: ScreeningCaseInputs) -> str:
         lines = [

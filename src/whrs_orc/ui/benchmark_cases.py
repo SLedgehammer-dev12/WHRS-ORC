@@ -2,9 +2,34 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from whrs_orc.domain.models import (
+    ComponentFraction,
+    CompositionSpec,
+    FluidKind,
+    FluidSpec,
+    PropertyBackend,
+    PropertyModelSpec,
+)
 from whrs_orc.equipment.contracts import BoilerDesignDriver, BoilerMode, OrcScreeningHeatMode, OrcScreeningPowerMode, ThermalOilLoopMode
+from whrs_orc.properties.exhaust_properties import ExhaustPropertyProvider
 from whrs_orc.solvers.screening_case import ScreeningCaseInputs, c_to_k
 from whrs_orc.ui.presets import DEFAULT_EXHAUST_COMPOSITION
+
+
+def balanced_oil_cp_const_j_kg_k() -> float:
+    composition = CompositionSpec(
+        components=[ComponentFraction(component_id=component_id, fraction=fraction) for component_id, fraction in DEFAULT_EXHAUST_COMPOSITION]
+    )
+    fluid = FluidSpec(
+        fluid_id="site_exhaust",
+        display_name="Site Exhaust",
+        kind=FluidKind.EXHAUST_GAS,
+        property_model=PropertyModelSpec(backend_id=PropertyBackend.CORRELATION),
+        composition=composition,
+    )
+    specific_heat_release = ExhaustPropertyProvider().heat_release_j_kg(fluid, c_to_k(500.0), c_to_k(200.0), 101_325.0).value
+    q_gas_w = 10.0 * specific_heat_release
+    return q_gas_w / (20.0 * 75.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,12 +49,13 @@ _BENCHMARK_CASES: tuple[BenchmarkCaseDefinition, ...] = (
             case_name="Benchmark - Balanced Performance",
             boiler_mode=BoilerMode.PERFORMANCE,
             exhaust_components=list(DEFAULT_EXHAUST_COMPOSITION),
+            exhaust_backend_id=PropertyBackend.CORRELATION,
             exhaust_mass_flow_kg_s=10.0,
             exhaust_inlet_temp_c=500.0,
             exhaust_outlet_temp_c=200.0,
             exhaust_pressure_pa=101_325.0,
             oil_name="Manual Oil",
-            oil_cp_const_j_kg_k=2200.0,
+            oil_cp_const_j_kg_k=balanced_oil_cp_const_j_kg_k(),
             oil_density_kg_m3=880.0,
             oil_max_bulk_temp_c=320.0,
             oil_mass_flow_kg_s=20.0,
@@ -61,6 +87,7 @@ _BENCHMARK_CASES: tuple[BenchmarkCaseDefinition, ...] = (
             case_name="Benchmark - High Recovery Performance",
             boiler_mode=BoilerMode.PERFORMANCE,
             exhaust_components=list(DEFAULT_EXHAUST_COMPOSITION),
+            exhaust_backend_id=PropertyBackend.CORRELATION,
             exhaust_mass_flow_kg_s=12.0,
             exhaust_inlet_temp_c=520.0,
             exhaust_outlet_temp_c=230.0,
@@ -102,6 +129,7 @@ _BENCHMARK_CASES: tuple[BenchmarkCaseDefinition, ...] = (
             stack_min_temp_c=150.0,
             closure_tolerance_fraction=0.03,
             exhaust_components=list(DEFAULT_EXHAUST_COMPOSITION),
+            exhaust_backend_id=PropertyBackend.CORRELATION,
             exhaust_mass_flow_kg_s=10.0,
             exhaust_inlet_temp_c=500.0,
             exhaust_outlet_temp_c=None,

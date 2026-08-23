@@ -22,6 +22,8 @@ def build_screening_report_payload(
             "generated_at_utc": timestamp.isoformat(),
             "app_version": __version__,
             "case_name": case.case_name,
+            "model_versions": _model_versions(result),
+            "exhaust_backend_id": case.exhaust_backend_id.value,
         },
         "case_inputs": _case_inputs_to_dict(case),
         "kpis": _kpi_summary(result),
@@ -55,28 +57,38 @@ def build_screening_markdown_report(
         f"- Case name: {case.case_name}",
         f"- Generated at UTC: {payload['report_meta']['generated_at_utc']}",
         f"- App version: {payload['report_meta']['app_version']}",
+        f"- Exhaust property backend: {payload['report_meta']['exhaust_backend_id']}",
         "",
-        "## Study Definition",
-        "",
-        f"- Boiler mode: {case.boiler_mode.value}",
-        f"- Boiler design driver: {case.boiler_design_driver.value if case.boiler_design_driver else '-'}",
-        f"- Stack minimum temperature [degC]: {case.stack_min_temp_c}",
-        f"- Closure tolerance [-]: {case.closure_tolerance_fraction}",
-        f"- Exhaust mass flow [kg/s]: {case.exhaust_mass_flow_kg_s}",
-        f"- Exhaust inlet temperature [degC]: {case.exhaust_inlet_temp_c}",
-        f"- Exhaust outlet temperature [degC]: {case.exhaust_outlet_temp_c if case.exhaust_outlet_temp_c is not None else '-'}",
-        f"- Thermal oil: {case.oil_name}",
-        f"- Oil mass flow [kg/s]: {case.oil_mass_flow_kg_s}",
-        f"- Oil inlet temperature [degC]: {case.oil_inlet_temp_c}",
-        f"- Oil outlet temperature [degC]: {case.oil_outlet_temp_c if case.oil_outlet_temp_c is not None else '-'}",
-        f"- ORC working fluid: {case.wf_name}",
-        f"- ORC heat mode: {case.orc_heat_mode.value}",
-        f"- ORC heater stage count: {case.orc_heater_stage_count}",
-        f"- ORC power mode: {case.orc_power_mode.value}",
-        "",
-        "## KPI Summary",
+        "## Model Versions",
         "",
     ]
+    for label, version in payload["report_meta"]["model_versions"].items():
+        lines.append(f"- {label}: {version['model_name']} {version['model_version']}")
+    lines.extend(
+        [
+            "",
+            "## Study Definition",
+            "",
+            f"- Boiler mode: {case.boiler_mode.value}",
+            f"- Boiler design driver: {case.boiler_design_driver.value if case.boiler_design_driver else '-'}",
+            f"- Stack minimum temperature [degC]: {case.stack_min_temp_c}",
+            f"- Closure tolerance [-]: {case.closure_tolerance_fraction}",
+            f"- Exhaust mass flow [kg/s]: {case.exhaust_mass_flow_kg_s}",
+            f"- Exhaust inlet temperature [degC]: {case.exhaust_inlet_temp_c}",
+            f"- Exhaust outlet temperature [degC]: {case.exhaust_outlet_temp_c if case.exhaust_outlet_temp_c is not None else '-'}",
+            f"- Thermal oil: {case.oil_name}",
+            f"- Oil mass flow [kg/s]: {case.oil_mass_flow_kg_s}",
+            f"- Oil inlet temperature [degC]: {case.oil_inlet_temp_c}",
+            f"- Oil outlet temperature [degC]: {case.oil_outlet_temp_c if case.oil_outlet_temp_c is not None else '-'}",
+            f"- ORC working fluid: {case.wf_name}",
+            f"- ORC heat mode: {case.orc_heat_mode.value}",
+            f"- ORC heater stage count: {case.orc_heater_stage_count}",
+            f"- ORC power mode: {case.orc_power_mode.value}",
+            "",
+            "## KPI Summary",
+            "",
+        ]
+    )
     if case.orc_heater_stages:
         lines.extend(["- ORC heater stages:"])
         for stage in case.orc_heater_stages:
@@ -129,6 +141,33 @@ def build_screening_markdown_report(
             for assumption in envelope.assumptions:
                 lines.append(f"  - {assumption.code}: {assumption.message}")
         lines.append("")
+
+    lines.extend(["", "## Warnings & Assumptions Appendix", ""])
+    aggregate_warnings: list[tuple[str, str, str]] = []
+    aggregate_assumptions: list[tuple[str, str, str]] = []
+    for label, envelope in [
+        ("Boiler", result.boiler_result),
+        ("Oil Loop", result.loop_result),
+        ("ORC Heat", result.orc_heat_result),
+        ("ORC Power", result.orc_power_result),
+    ]:
+        if envelope is None:
+            continue
+        aggregate_warnings.extend((label, warning.code, warning.message) for warning in envelope.warnings)
+        aggregate_assumptions.extend((label, assumption.code, assumption.message) for assumption in envelope.assumptions)
+    if aggregate_warnings:
+        lines.append("- Warnings:")
+        for label, code, message in aggregate_warnings:
+            lines.append(f"  - [{label}] {code}: {message}")
+    else:
+        lines.append("- No warnings.")
+    if aggregate_assumptions:
+        lines.append("- Assumptions:")
+        for label, code, message in aggregate_assumptions:
+            lines.append(f"  - [{label}] {code}: {message}")
+    else:
+        lines.append("- No explicit assumptions recorded.")
+
     return "\n".join(lines).strip() + "\n"
 
 
@@ -157,6 +196,7 @@ def _case_inputs_to_dict(case: ScreeningCaseInputs) -> dict[str, object]:
             }
             for component_id, fraction in case.exhaust_components
         ],
+        "exhaust_backend_id": case.exhaust_backend_id.value,
         "exhaust_mass_flow_kg_s": case.exhaust_mass_flow_kg_s,
         "exhaust_inlet_temp_c": case.exhaust_inlet_temp_c,
         "exhaust_outlet_temp_c": case.exhaust_outlet_temp_c,
@@ -195,6 +235,14 @@ def _case_inputs_to_dict(case: ScreeningCaseInputs) -> dict[str, object]:
         "orc_power_mode": case.orc_power_mode.value,
         "eta_orc_gross_target": case.eta_orc_gross_target,
         "gross_electric_power_target_w": case.gross_electric_power_target_w,
+        "motor_efficiency": case.motor_efficiency,
+        "pump_orc_power_w": case.pump_orc_power_w,
+        "pump_oil_power_w": case.pump_oil_power_w,
+        "auto_feed_oil_pump": case.auto_feed_oil_pump,
+        "fan_acc_power_w": case.fan_acc_power_w,
+        "aux_power_w": case.aux_power_w,
+        "fuel_sulfur_ppm": case.fuel_sulfur_ppm,
+        "so3_ppm": case.so3_ppm,
     }
 
 
@@ -209,14 +257,33 @@ def _kpi_summary(result: ScreeningCaseResult) -> dict[str, str]:
                 "q_boiler_transferred_w",
                 "q_orc_absorbed_w",
                 "gross_electric_power_w",
+                "net_electric_power_w",
+                "total_parasitic_electric_power_w",
                 "eta_boiler",
                 "eta_system_gross",
+                "eta_system_net",
                 "eta_orc_gross",
                 "min_delta_t_k",
+                "internal_pinch_k",
+                "ua_total_w_k",
+                "a_approx_m2",
                 "closure_ratio",
             }:
                 values[key] = _format_metric(key, metric.value_si)
     return values
+
+
+def _model_versions(result: ScreeningCaseResult) -> dict[str, dict[str, str]]:
+    versions: dict[str, dict[str, str]] = {}
+    for label, envelope in [
+        ("boiler", result.boiler_result),
+        ("oil_loop", result.loop_result),
+        ("orc_heat", result.orc_heat_result),
+        ("orc_power", result.orc_power_result),
+    ]:
+        if envelope is not None:
+            versions[label] = {"model_name": envelope.model_name, "model_version": envelope.model_version}
+    return versions
 
 
 def _envelope_to_dict(envelope: ResultEnvelope | None) -> dict[str, object] | None:

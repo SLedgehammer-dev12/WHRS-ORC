@@ -10,6 +10,7 @@ SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from whrs_orc.domain.models import PropertyBackend
 from whrs_orc.equipment.contracts import BoilerMode, OrcScreeningHeatMode, OrcScreeningPowerMode, ThermalOilLoopMode
 from whrs_orc.solvers.screening_case import ScreeningCaseInputs, run_screening_case
 from whrs_orc.ui.equipment_details import build_equipment_details, build_idle_equipment_details, render_equipment_detail
@@ -29,6 +30,7 @@ class EquipmentDetailsTests(unittest.TestCase):
                 case_name="detail-case",
                 boiler_mode=BoilerMode.PERFORMANCE,
                 exhaust_components=DEFAULT_EXHAUST_COMPOSITION,
+                exhaust_backend_id=PropertyBackend.CORRELATION,
                 exhaust_mass_flow_kg_s=10.0,
                 exhaust_inlet_temp_c=500.0,
                 exhaust_outlet_temp_c=200.0,

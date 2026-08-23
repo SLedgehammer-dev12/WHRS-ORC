@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 from whrs_orc.domain.models import FluidSpec, PropertyBackend
+from whrs_orc.solvers.numeric import bounded_root
 
 
 def _temp_c(temp_k: float) -> float:
@@ -89,18 +90,13 @@ class WorkingFluidScreeningProvider:
         if achievable <= target_heat_gain_j_kg:
             return upper, achievable
 
-        for _ in range(80):
-            mid = 0.5 * (lower + upper)
-            heat_mid = self.heat_gain_j_kg(fluid, inlet_temp_k, mid, pressure_pa).value
-            if abs(heat_mid - target_heat_gain_j_kg) <= tolerance_j_kg:
-                return mid, heat_mid
-            if heat_mid < target_heat_gain_j_kg:
-                lower = mid
-            else:
-                upper = mid
-
-        mid = 0.5 * (lower + upper)
-        return mid, self.heat_gain_j_kg(fluid, inlet_temp_k, mid, pressure_pa).value
+        return bounded_root(
+            lambda temp_k: self.heat_gain_j_kg(fluid, inlet_temp_k, temp_k, pressure_pa).value,
+            lower,
+            upper,
+            target_heat_gain_j_kg,
+            tolerance=tolerance_j_kg,
+        )
 
     @staticmethod
     @lru_cache(maxsize=1)

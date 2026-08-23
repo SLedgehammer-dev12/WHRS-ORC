@@ -171,8 +171,11 @@ def _generator_detail(envelope: ResultEnvelope | None) -> EquipmentDetail:
         status=str(envelope.status),
         summary=_metric_line(envelope, "gross_electric_power_w", "Gross electric power"),
         lines=(
+            _metric_line(envelope, "net_electric_power_w", "Net electric power"),
+            _metric_line(envelope, "total_parasitic_electric_power_w", "Total parasitic electric power"),
             _metric_line(envelope, "eta_orc_gross", "Gross ORC efficiency"),
             _metric_line(envelope, "eta_system_gross", "Gross system efficiency"),
+            _metric_line(envelope, "eta_system_net", "Net system efficiency"),
             _warning_line(envelope),
         ),
     )

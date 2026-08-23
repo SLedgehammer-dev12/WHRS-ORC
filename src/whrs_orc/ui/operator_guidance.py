@@ -39,14 +39,20 @@ def build_operator_guidance(result: ScreeningCaseResult | None) -> list[Guidance
         return notes
 
     gross_power = None
+    net_power = None
     if result.orc_power_result is not None:
-        metric = result.orc_power_result.values.get("gross_electric_power_w")
-        gross_power = metric.value_si if metric is not None else None
-    detail = (
-        f"Screening zinciri fiziksel olarak kapandi. Tahmini brut elektrik gucu {gross_power / 1000.0:,.1f} kW."
-        if gross_power is not None
-        else "Screening zinciri fiziksel olarak kapandi. KPI ve diagnostics panelleri ile sonuclari gozden gecirebilirsiniz."
-    )
+        gross_metric = result.orc_power_result.values.get("gross_electric_power_w")
+        gross_power = gross_metric.value_si if gross_metric is not None else None
+        net_metric = result.orc_power_result.values.get("net_electric_power_w")
+        net_power = net_metric.value_si if net_metric is not None else None
+    if net_power is not None:
+        detail = (
+            f"Screening zinciri fiziksel olarak kapandi. Tahmini net elektrik gucu {net_power / 1000.0:,.1f} kW (brut {gross_power / 1000.0:,.1f} kW)."
+        )
+    elif gross_power is not None:
+        detail = f"Screening zinciri fiziksel olarak kapandi. Tahmini brut elektrik gucu {gross_power / 1000.0:,.1f} kW."
+    else:
+        detail = "Screening zinciri fiziksel olarak kapandi. KPI ve diagnostics panelleri ile sonuclari gozden gecirebilirsiniz."
     return [GuidanceNote(severity="info", title="Vaka screening seviyesinde tutarli", detail=detail)]
 
 

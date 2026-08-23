@@ -102,6 +102,97 @@ class WasteHeatBoilerTests(unittest.TestCase):
         self.assertAlmostEqual(result.values["q_oil_absorbed_w"].value_si, 1_925_000.0, places=2)
         self.assertAlmostEqual(result.solved_streams["resolved_oil_stream"].outlet.temp_k, c_to_k(218.75), places=2)
 
+    def test_performance_mode_exposes_qt_profile(self) -> None:
+        request = WasteHeatBoilerRequest(
+            equipment_id="boiler",
+            mode=BoilerMode.PERFORMANCE,
+            exhaust_stream=build_manual_exhaust(),
+            oil_stream=build_manual_oil(),
+            constraints=BoilerConstraints(stack_min_temp_k=c_to_k(150.0), max_closure_fraction=0.01),
+        )
+
+        result = solve_waste_heat_boiler(request)
+
+        self.assertEqual(result.status, ResultStatus.SUCCESS)
+        self.assertIn("qt_profile", result.metadata)
+        self.assertEqual(len(result.metadata["qt_profile"]), 21)
+        self.assertAlmostEqual(result.values["min_delta_t_k"].value_si, 25.0, places=2)
+        self.assertGreater(result.values["ua_total_w_k"].value_si, 0.0)
+
+    def test_rough_sizing_uses_typical_ua(self) -> None:
+        request = WasteHeatBoilerRequest(
+            equipment_id="boiler",
+            mode=BoilerMode.PERFORMANCE,
+            exhaust_stream=build_manual_exhaust(),
+            oil_stream=build_manual_oil(),
+            constraints=BoilerConstraints(stack_min_temp_k=c_to_k(150.0), max_closure_fraction=0.01),
+        )
+
+        result = solve_waste_heat_boiler(request)
+
+        self.assertEqual(result.status, ResultStatus.SUCCESS)
+        self.assertAlmostEqual(result.values["u_typical_w_m2k"].value_si, 40.0)
+        ua = result.values["ua_total_w_k"].value_si
+        self.assertAlmostEqual(result.values["a_approx_m2"].value_si, ua / 40.0, places=6)
+        self.assertTrue(any(a.code == "ASM-BOILER-UA" for a in result.assumptions))
+
+    def test_design_mode_minimum_pinch_approach(self) -> None:
+        request = WasteHeatBoilerRequest(
+            equipment_id="boiler",
+            mode=BoilerMode.DESIGN,
+            exhaust_stream=build_manual_exhaust(include_outlet=False),
+            oil_stream=build_manual_oil(include_outlet=False),
+            constraints=BoilerConstraints(stack_min_temp_k=c_to_k(150.0), max_closure_fraction=0.01),
+            design_target=BoilerDesignTarget(
+                design_driver=BoilerDesignDriver.MINIMUM_PINCH_APPROACH,
+                target_value_si=50.0,
+                target_unit_si="K",
+            ),
+        )
+
+        result = solve_waste_heat_boiler(request)
+
+        self.assertEqual(result.status, ResultStatus.SUCCESS)
+        self.assertAlmostEqual(result.values["min_delta_t_k"].value_si, 50.0, places=1)
+
+    def test_design_mode_target_ua(self) -> None:
+        request = WasteHeatBoilerRequest(
+            equipment_id="boiler",
+            mode=BoilerMode.DESIGN,
+            exhaust_stream=build_manual_exhaust(include_outlet=False),
+            oil_stream=build_manual_oil(include_outlet=False),
+            constraints=BoilerConstraints(stack_min_temp_k=c_to_k(150.0), max_closure_fraction=0.01),
+            design_target=BoilerDesignTarget(
+                design_driver=BoilerDesignDriver.TARGET_UA,
+                target_value_si=25_000.0,
+                target_unit_si="W/K",
+            ),
+        )
+
+        result = solve_waste_heat_boiler(request)
+
+        self.assertEqual(result.status, ResultStatus.SUCCESS)
+        self.assertAlmostEqual(result.values["ua_total_w_k"].value_si, 25_000.0, delta=2.0)
+
+    def test_design_mode_unreachable_pinch_blocks(self) -> None:
+        request = WasteHeatBoilerRequest(
+            equipment_id="boiler",
+            mode=BoilerMode.DESIGN,
+            exhaust_stream=build_manual_exhaust(include_outlet=False),
+            oil_stream=build_manual_oil(include_outlet=False),
+            constraints=BoilerConstraints(stack_min_temp_k=c_to_k(150.0), max_closure_fraction=0.01),
+            design_target=BoilerDesignTarget(
+                design_driver=BoilerDesignDriver.MINIMUM_PINCH_APPROACH,
+                target_value_si=350.0,
+                target_unit_si="K",
+            ),
+        )
+
+        result = solve_waste_heat_boiler(request)
+
+        self.assertEqual(result.status, ResultStatus.BLOCKED)
+        self.assertEqual(result.blocked_state.code, "VAL-BOILER-008")
+
     def test_design_mode_target_oil_outlet_temperature(self) -> None:
         request = WasteHeatBoilerRequest(
             equipment_id="boiler",

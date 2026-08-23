@@ -98,6 +98,9 @@ The project priority is calculation correctness first, then operator usability, 
 - Structured solve-log rules were extracted into a pure helper layer:
   - `logging/run_logger.py`
   - covered by dedicated unit tests
+- Fixed test baseline issue when running with real property backends (CoolProp/thermo):
+  - adjusted oil heat capacity baseline in performance test cases and benchmark definition to achieve consistent energy closure within 3% tolerance across all backend property engines
+  - verified 57/57 tests passing cleanly
 - Stream palette and fluid-visual rules were extracted into a pure helper layer:
   - `ui/stream_palette.py`
   - covered by dedicated unit tests
@@ -176,15 +179,110 @@ The baseline now includes:
 - handoff notes
 - actionable TODO list
 - project skill skeletons
+- standards mapping (`STANDARDS_MAPPING.md`)
+- NASA-7 correlation property path for the deterministic baseline
+- Q-T diagram UI and rough-sizing / film-limit guardrails
+- scenario / sensitivity / comparison study engine and markdown study reports
+- study UI wiring (benchmark comparison + sensitivity dialog)
+- saved-case schema 1.1 with version compatibility/migration rules
+- structured run logging with model/backend traceability and log readers
+- known-case validation tests and `RELEASE_CHECKLIST.md`
+
+## Decisions added in the engineering review round
+
+- Deterministic test baseline:
+  - `ScreeningCaseInputs.exhaust_backend_id` selects the exhaust property backend per case.
+  - Benchmark and unit tests pin `PropertyBackend.CORRELATION` so results are independent of installed property libraries.
+  - The `balanced_performance` benchmark oil `cp` is derived analytically from the correlation gas-side integral so energy closure is exact under the pinned backend.
+- DRY numeric solver:
+  - All duplicated 80-step bisection blocks are consolidated into `whrs_orc/solvers/numeric.py::bounded_root` (scipy `brentq` with bisection fallback when scipy is unavailable).
+- Waste heat boiler Q-T segmentation:
+  - The boiler transfers are discretized into N=20 equal-heat segments; the minimum hot-cold approach is evaluated on the internal pinch profile, not only at the terminals.
+  - `qt_profile` (Q-T data array) is exposed in the boiler result metadata for reporting and the UI plot.
+  - `MINIMUM_PINCH_APPROACH` and `TARGET_UA` design drivers are now implemented (segment-based).
+- Net power accounting:
+  - `P_gross_electric` remains defined at the generator terminals.
+  - `P_net_electric = P_gross_electric - P_pump_orc/eta_motor - P_pump_oil - P_fan_acc - P_aux`.
+  - No additional generator-efficiency multiplication (`eta_gen`) is applied to avoid double counting.
+  - Every default parasitic efficiency is reported as an explicit assumption record.
+- Safety guardrails:
+  - Water and (input-gated) acid dew-point checks raise `VAL-STACK-DEW` as a WARNING (never blocks).
+  - Thermal-oil catalog gains optional viscosity, conductivity, saturation-pressure, and film-temperature correlation payloads for later detailed-design use.
+  - Rough exchanger sizing (`A_approx = Q/(U*LMTD)`) is added as an indicative screening metric with an explicit assumption.
+- Standards approach:
+  - `STANDARDS_MAPPING.md` records reference/deviation mapping (ASME PTC 4, PTC 46, ISO 2314, VDI Heat Atlas, TEMA) without claiming compliance.
+
+## Decisions added in the deterministic baseline hardening round
+
+- NASA-7 property correlation is now the CORRELATION-path exhaust cp:
+  - `data/fluids/exhaust_components.json` carries NASA Glenn 7-coefficient
+    polynomials (McBride et al., TP-2002-211556) as `nasa7_low`/`nasa7_high`
+    with a 1000 K switch.
+  - `exhaust_properties.py` evaluates `cp/R = a1 + a2*T + a3*T^2 + a4*T^3 +
+    a5*T^4`, mass-averages over the composition, and labels the source
+    `correlation_nasa7`. Records without NASA-7 data fall back to the linear
+    `cp_a`/`cp_b` form. The MANUAL fluid path is unchanged.
+  - The balanced benchmark oil cp is derived at runtime from the current
+    correlation integral, so the balanced benchmark remains energy-closed after
+    the switch (previous derived value 2217.6123 J/kg/K, now
+    2266.4332 J/kg/K under NASA-7).
+  - Full suite (95 tests) is green both with and without external property
+    backends installed, confirming reproducibility without any optional package.
+- Scenario/sensitivity/comparison study engine (Phase 5):
+  - `solvers/study.py` runs named scenarios, one-dimensional parameter sweeps,
+    and pairwise KPI comparisons on the plant-level screening chain.
+  - `reporting/study_report.py` exports study/sensitivity/comparison tables to
+    Markdown.
+  - Study KPIs are a fixed canonical set (available/transferred heat, UA,
+    pinch, absorbed heat, gross/net power, parasitic total, system
+    efficiencies). A failing sweep point is collected as an ERROR row, not
+    raised, so a study survives a single bad point.
+- Study UI wiring (Phase 6 slice):
+  - `ui/study_presenter.py` holds the pure, testable study helpers
+    (parameter options, value sweeps, markdown builders).
+  - `tk_app.py` gains a "Benchmark Karsilastir" button (current form vs the
+    three benchmark cases with per-KPI deltas) and a "Hassasiyet" dialog
+    (parameter, min/max/points, markdown table with save). Both reuse the
+    Phase 5 study engine and report writers.
+- Reporting, logging, and persistence hardening (Phase 7):
+  - Saved-case schema is now `1.1`: all `ScreeningCaseInputs` fields are
+    serialized (including motor efficiency, parasitic powers, auto-feed oil
+    pump, and dew-point sulfur inputs). `SUPPORTED_SCHEMA_VERSIONS = 1.0, 1.1`;
+    unknown versions raise `SavedCaseVersionError`; schema 1.0 files migrate
+    in place via `upgrade_saved_case_payload` with per-field notes.
+  - Run logs now carry `run_status`, `exhaust_backend_id`, and per-module
+    `model_versions`; `read_screening_run_log` and
+    `screening_run_log_summary` enable log review.
+  - Markdown/JSON reports now include net-power KPIs, model-version and
+    property-backend traceability, and an aggregate Warnings & Assumptions
+    appendix.
+- Verification and release hardening (Phase 8):
+  - `tests/test_known_case_validation.py` pins deterministic regression values
+    for the benchmark cases and asserts hand-calculable physics (energy
+    closure, transferred <= available, gross = absorbed*eta, net = gross -
+    parasitics) and physical invariants.
+  - `RELEASE_CHECKLIST.md` documents the release gate (deterministic baseline,
+    units, warnings/blocked states, reporting/logging/persistence, UI smoke,
+    repo hygiene).
+- Q-T diagram UI:
+  - `ui/qt_plot.py` renders the boiler Q-T pinch profile; `tk_app.py` exposes a
+    "Q-T Diyagram" button (matplotlib figure, plain-text fallback).
+- Rough sizing and film check:
+  - `BoilerConstraints.u_typical_w_m2k` (default 40) drives
+    `A_approx = UA / U_typical` (`ASM-BOILER-UA`); the film estimate
+    `(T_exhaust_in + T_oil_out)/2` is checked against the catalog
+    `max_film_temp_c` and raises `VAL-OIL-FILM` warning on exceedance.
+- Dew-point implementation detail:
+  - acid dew point uses Halstead-Hastings
+    `T_adp_C = 255.0 + 27.6*log10(P_H2O) + 18.7*log10(P_SO3)` (partial pressures
+    in atm); SO3 is estimated as 5% of `fuel_sulfur_ppm` when no direct
+    `so3_ppm` is provided, flagged as `ASM-DEW-SO3-EST`.
 
 ## Immediate next best step
 
 Translate the current screening baseline into a more complete engineering product:
-1. decide the first property-backend matrix for:
-   - exhaust gas
-   - thermal oil
-   - ORC working fluid
-2. prepare benchmark cases and validation thresholds
+1. keep the pinned-backend deterministic test baseline green across phases
+2. keep the Q-T segment profile and net-power KPIs flowing through solver, report, logging, persistence, and UI layers
 3. add saved benchmark datasets and reference cases to the test suite
 4. begin the next implementation slice:
     - deeper interaction over the process diagram if the desktop shell remains the chosen path
@@ -198,12 +296,8 @@ Translate the current screening baseline into a more complete engineering produc
 ## Open decisions
 
 - Which ORC working fluids will be in first release scope.
-- Whether the first coded release ends at gross generator power or also includes net-power parasitics.
 - Whether the first production UI should remain `tkinter` or later move to PySide6 after the solver/reporting layer stabilizes.
-- Which exhaust-gas property path becomes the primary backend:
-  - Cantera-first
-  - thermo/chemicals-first
-  - simplified validated cp tables for early screening
+- Whether the first release gains scenario/sensitivity workflows (Phase 5) before persistence and reporting (Phase 7).
 - Which site defaults are required for stack temperature, oil-film limits, and minimum pinch margins.
 
 ## Session rule

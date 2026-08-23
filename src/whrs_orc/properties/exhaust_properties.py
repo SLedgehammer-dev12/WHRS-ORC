@@ -5,6 +5,7 @@ from functools import lru_cache
 
 from whrs_orc.domain.models import CompositionBasis, FluidSpec, PropertyBackend
 from whrs_orc.properties.catalog import EXHAUST_COMPONENT_LIBRARY, backend_status
+from whrs_orc.solvers.numeric import bounded_root
 
 
 def _temp_c(temp_k: float) -> float:
@@ -13,6 +14,15 @@ def _temp_c(temp_k: float) -> float:
 
 def _evaluate_linear_cp(cp_a: float, cp_b: float, temp_c: float) -> float:
     return cp_a + cp_b * temp_c
+
+
+def _nasa7_cp_j_kg_k(component: dict[str, object], temp_k: float) -> float:
+    r_gas = 8.314462618
+    tbreak = float(component.get("nasa7_tbreak_k") or 1000.0)
+    coefficients = component["nasa7_low"] if temp_k < tbreak else component["nasa7_high"]
+    a1, a2, a3, a4, a5 = (float(c) for c in coefficients)
+    cp_molar = r_gas * (a1 + a2 * temp_k + a3 * temp_k**2 + a4 * temp_k**3 + a5 * temp_k**4)
+    return cp_molar / float(component["mw"]) * 1000.0
 
 
 def _integrate(temp_start_k: float, temp_end_k: float, cp_function, *, segments: int = 32) -> float:
@@ -115,18 +125,13 @@ class ExhaustPropertyProvider:
         if achievable <= target_heat_release_j_kg:
             return lower, achievable
 
-        for _ in range(80):
-            mid = 0.5 * (lower + upper)
-            heat_mid = self.heat_release_j_kg(fluid, inlet_temp_k, mid, pressure_pa).value
-            if abs(heat_mid - target_heat_release_j_kg) <= tolerance_j_kg:
-                return mid, heat_mid
-            if heat_mid > target_heat_release_j_kg:
-                lower = mid
-            else:
-                upper = mid
-
-        mid = 0.5 * (lower + upper)
-        return mid, self.heat_release_j_kg(fluid, inlet_temp_k, mid, pressure_pa).value
+        return bounded_root(
+            lambda temp_k: self.heat_release_j_kg(fluid, inlet_temp_k, temp_k, pressure_pa).value,
+            lower,
+            upper,
+            target_heat_release_j_kg,
+            tolerance=tolerance_j_kg,
+        )
 
     def _pure_component_cp_j_kg_k(
         self,
@@ -153,6 +158,8 @@ class ExhaustPropertyProvider:
                 except Exception:
                     continue
             if candidate in {PropertyBackend.CORRELATION, PropertyBackend.MANUAL, PropertyBackend.AUTO}:
+                if component.get("nasa7_low") is not None and component.get("nasa7_high") is not None:
+                    return _nasa7_cp_j_kg_k(component, temp_k), "correlation_nasa7"
                 return _evaluate_linear_cp(float(component["cp_a"]), float(component["cp_b"]), _temp_c(temp_k)), "correlation"
         raise ValueError(f"Could not resolve cp for component `{component['id']}`.")
 

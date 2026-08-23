@@ -15,8 +15,13 @@
     "max_bulk_temp_c": 300.0,
     "t_min_c": -10.0,
     "t_max_c": 300.0,
-    "data_grade": "screening",
-    "reference_url": "https://en.kunlunlubricants.com.cn/product/heattreoil/"
+    "data_grade": "screening_class_typical",
+    "reference_url": "https://en.kunlunlubricants.com.cn/product/heattreoil/",
+    "viscosity_cst_40c": 30.0,
+    "viscosity_cst_100c": 6.0,
+    "thermal_conductivity_w_mk": 0.12,
+    "p_sat_pa_at_max_bulk_temp": 20000,
+    "max_film_temp_c": 325.0
   },
   {
     "id": "kunlun_l_qc310",
@@ -34,8 +39,13 @@
     "max_bulk_temp_c": 310.0,
     "t_min_c": -10.0,
     "t_max_c": 310.0,
-    "data_grade": "screening",
-    "reference_url": "https://en.kunlunlubricants.com.cn/product/heattreoil/"
+    "data_grade": "screening_class_typical",
+    "reference_url": "https://en.kunlunlubricants.com.cn/product/heattreoil/",
+    "viscosity_cst_40c": 30.0,
+    "viscosity_cst_100c": 6.0,
+    "thermal_conductivity_w_mk": 0.12,
+    "p_sat_pa_at_max_bulk_temp": 20000,
+    "max_film_temp_c": 335.0
   },
   {
     "id": "kunlun_l_qd330",
@@ -53,8 +63,13 @@
     "max_bulk_temp_c": 330.0,
     "t_min_c": -10.0,
     "t_max_c": 330.0,
-    "data_grade": "screening",
-    "reference_url": "https://en.kunlunlubricants.com.cn/product/heattreoil/"
+    "data_grade": "screening_class_typical",
+    "reference_url": "https://en.kunlunlubricants.com.cn/product/heattreoil/",
+    "viscosity_cst_40c": 30.0,
+    "viscosity_cst_100c": 6.0,
+    "thermal_conductivity_w_mk": 0.12,
+    "p_sat_pa_at_max_bulk_temp": 20000,
+    "max_film_temp_c": 355.0
   },
   {
     "id": "maxtop_mtfd320",
@@ -72,8 +87,13 @@
     "max_bulk_temp_c": 320.0,
     "t_min_c": -10.0,
     "t_max_c": 320.0,
-    "data_grade": "screening",
-    "reference_url": "https://www.maxtop-oil.com/heat-transfer-fluids/"
+    "data_grade": "screening_class_typical",
+    "reference_url": "https://www.maxtop-oil.com/heat-transfer-fluids/",
+    "viscosity_cst_40c": 30.0,
+    "viscosity_cst_100c": 6.0,
+    "thermal_conductivity_w_mk": 0.12,
+    "p_sat_pa_at_max_bulk_temp": 20000,
+    "max_film_temp_c": 345.0
   },
   {
     "id": "maxtop_mthd320",
@@ -91,8 +111,13 @@
     "max_bulk_temp_c": 320.0,
     "t_min_c": -5.0,
     "t_max_c": 320.0,
-    "data_grade": "screening",
-    "reference_url": "https://www.maxtop-oil.com/heat-transfer-fluids/"
+    "data_grade": "screening_class_typical",
+    "reference_url": "https://www.maxtop-oil.com/heat-transfer-fluids/",
+    "viscosity_cst_40c": 30.0,
+    "viscosity_cst_100c": 6.0,
+    "thermal_conductivity_w_mk": 0.12,
+    "p_sat_pa_at_max_bulk_temp": 20000,
+    "max_film_temp_c": 345.0
   },
   {
     "id": "hytherm_500",
@@ -110,8 +135,13 @@
     "max_bulk_temp_c": 290.0,
     "t_min_c": -6.0,
     "t_max_c": 290.0,
-    "data_grade": "screening",
-    "reference_url": "https://www.hplubricants.in/products/industrial-lubricants/thermic-fluids"
+    "data_grade": "screening_class_typical",
+    "reference_url": "https://www.hplubricants.in/products/industrial-lubricants/thermic-fluids",
+    "viscosity_cst_40c": 30.0,
+    "viscosity_cst_100c": 6.0,
+    "thermal_conductivity_w_mk": 0.12,
+    "p_sat_pa_at_max_bulk_temp": 20000,
+    "max_film_temp_c": 315.0
   },
   {
     "id": "hytherm_600_plus",
@@ -129,8 +159,13 @@
     "max_bulk_temp_c": 315.0,
     "t_min_c": 10.0,
     "t_max_c": 315.0,
-    "data_grade": "screening",
-    "reference_url": "https://www.hplubricants.in/products/industrial-lubricants/thermic-fluids"
+    "data_grade": "screening_class_typical",
+    "reference_url": "https://www.hplubricants.in/products/industrial-lubricants/thermic-fluids",
+    "viscosity_cst_40c": 30.0,
+    "viscosity_cst_100c": 6.0,
+    "thermal_conductivity_w_mk": 0.12,
+    "p_sat_pa_at_max_bulk_temp": 20000,
+    "max_film_temp_c": 340.0
   },
   {
     "id": "hytherm_s",
@@ -148,8 +183,13 @@
     "max_bulk_temp_c": 320.0,
     "t_min_c": 0.0,
     "t_max_c": 320.0,
-    "data_grade": "screening",
-    "reference_url": "https://www.hplubricants.in/products/industrial-lubricants/thermic-fluids"
+    "data_grade": "screening_class_typical",
+    "reference_url": "https://www.hplubricants.in/products/industrial-lubricants/thermic-fluids",
+    "viscosity_cst_40c": 30.0,
+    "viscosity_cst_100c": 6.0,
+    "thermal_conductivity_w_mk": 0.12,
+    "p_sat_pa_at_max_bulk_temp": 20000,
+    "max_film_temp_c": 345.0
   },
   {
     "id": "paltherm_500",
@@ -167,8 +207,13 @@
     "max_bulk_temp_c": 300.0,
     "t_min_c": -3.0,
     "t_max_c": 300.0,
-    "data_grade": "screening",
-    "reference_url": "https://www.palco.co.in/paltherm.php"
+    "data_grade": "screening_class_typical",
+    "reference_url": "https://www.palco.co.in/paltherm.php",
+    "viscosity_cst_40c": 30.0,
+    "viscosity_cst_100c": 6.0,
+    "thermal_conductivity_w_mk": 0.12,
+    "p_sat_pa_at_max_bulk_temp": 20000,
+    "max_film_temp_c": 325.0
   },
   {
     "id": "paltherm_600",
@@ -186,8 +231,13 @@
     "max_bulk_temp_c": 315.0,
     "t_min_c": 5.0,
     "t_max_c": 315.0,
-    "data_grade": "screening",
-    "reference_url": "https://www.palco.co.in/paltherm.php"
+    "data_grade": "screening_class_typical",
+    "reference_url": "https://www.palco.co.in/paltherm.php",
+    "viscosity_cst_40c": 30.0,
+    "viscosity_cst_100c": 6.0,
+    "thermal_conductivity_w_mk": 0.12,
+    "p_sat_pa_at_max_bulk_temp": 20000,
+    "max_film_temp_c": 340.0
   },
   {
     "id": "paltherm_synth",
@@ -205,8 +255,13 @@
     "max_bulk_temp_c": 340.0,
     "t_min_c": 0.0,
     "t_max_c": 340.0,
-    "data_grade": "screening",
-    "reference_url": "https://www.palco.co.in/paltherm.php"
+    "data_grade": "screening_class_typical",
+    "reference_url": "https://www.palco.co.in/paltherm.php",
+    "viscosity_cst_40c": 30.0,
+    "viscosity_cst_100c": 6.0,
+    "thermal_conductivity_w_mk": 0.12,
+    "p_sat_pa_at_max_bulk_temp": 20000,
+    "max_film_temp_c": 365.0
   },
   {
     "id": "dowtherm_a",
@@ -222,10 +277,15 @@
     "max_bulk_temp_c": 400.0,
     "t_min_c": 12.0,
     "t_max_c": 400.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.dow.com/en-us/pdp.dowtherm-a-heat-transfer-fluid.238000z.html",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 4.3,
+    "viscosity_cst_100c": 1.1,
+    "thermal_conductivity_w_mk": 0.098,
+    "p_sat_pa_at_max_bulk_temp": 1050000,
+    "max_film_temp_c": 400
   },
   {
     "id": "dowtherm_g",
@@ -241,10 +301,15 @@
     "max_bulk_temp_c": 360.0,
     "t_min_c": -7.0,
     "t_max_c": 360.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.dow.com/en-us/pdp.dowtherm-g-heat-transfer-fluid.25594z.html",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 17.0,
+    "viscosity_cst_100c": 3.7,
+    "thermal_conductivity_w_mk": 0.105,
+    "p_sat_pa_at_max_bulk_temp": 87000,
+    "max_film_temp_c": 370
   },
   {
     "id": "dowtherm_j",
@@ -260,10 +325,15 @@
     "max_bulk_temp_c": 315.0,
     "t_min_c": -80.0,
     "t_max_c": 315.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.dow.com/en-us/pdp.dowtherm-j-heat-transfer-fluid.25619z.html",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 1.8,
+    "viscosity_cst_100c": 0.9,
+    "thermal_conductivity_w_mk": 0.106,
+    "p_sat_pa_at_max_bulk_temp": 700000,
+    "max_film_temp_c": 315
   },
   {
     "id": "dowtherm_q",
@@ -279,10 +349,15 @@
     "max_bulk_temp_c": 330.0,
     "t_min_c": -35.0,
     "t_max_c": 330.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.dow.com/en-us/pdp.dowtherm-q-heat-transfer-fluid.11233z.html",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 7.0,
+    "viscosity_cst_100c": 2.2,
+    "thermal_conductivity_w_mk": 0.106,
+    "p_sat_pa_at_max_bulk_temp": 90000,
+    "max_film_temp_c": 340
   },
   {
     "id": "dowtherm_t",
@@ -298,10 +373,15 @@
     "max_bulk_temp_c": 315.0,
     "t_min_c": -10.0,
     "t_max_c": 315.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.dow.com/en-us/pdp.dowtherm-t-heat-transfer-fluid.50720z.html",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 13.0,
+    "viscosity_cst_100c": 3.0,
+    "thermal_conductivity_w_mk": 0.108,
+    "p_sat_pa_at_max_bulk_temp": 60000,
+    "max_film_temp_c": 340
   },
   {
     "id": "syltherm_800",
@@ -317,10 +397,15 @@
     "max_bulk_temp_c": 400.0,
     "t_min_c": -40.0,
     "t_max_c": 400.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.dow.com/en-us/pdp.syltherm-800-stabilized-heat-transfer-fluid.39260z.html",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 7.5,
+    "viscosity_cst_100c": 3.0,
+    "thermal_conductivity_w_mk": 0.105,
+    "p_sat_pa_at_max_bulk_temp": 5000,
+    "max_film_temp_c": 400
   },
   {
     "id": "syltherm_hf",
@@ -336,10 +421,15 @@
     "max_bulk_temp_c": 260.0,
     "t_min_c": -73.0,
     "t_max_c": 260.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.dow.com/en-us/pdp.syltherm-hf-heat-transfer.48206z.html",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 8.0,
+    "viscosity_cst_100c": 2.6,
+    "thermal_conductivity_w_mk": 0.106,
+    "p_sat_pa_at_max_bulk_temp": 2000,
+    "max_film_temp_c": 300
   },
   {
     "id": "syltherm_xlt",
@@ -355,10 +445,15 @@
     "max_bulk_temp_c": 260.0,
     "t_min_c": -100.0,
     "t_max_c": 260.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.dow.com/en-us/pdp.syltherm-xlt-heat-transfer-fluid.23834z.html",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 4.0,
+    "viscosity_cst_100c": 1.6,
+    "thermal_conductivity_w_mk": 0.106,
+    "p_sat_pa_at_max_bulk_temp": 3000,
+    "max_film_temp_c": 280
   },
   {
     "id": "marlotherm_lh",
@@ -374,10 +469,15 @@
     "max_bulk_temp_c": 330.0,
     "t_min_c": -30.0,
     "t_max_c": 330.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.eastman.com/content/dam/eastman/corporate/en/literature/s/sfehtf10985.pdf",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 8.0,
+    "viscosity_cst_100c": 2.4,
+    "thermal_conductivity_w_mk": 0.12,
+    "p_sat_pa_at_max_bulk_temp": 8000,
+    "max_film_temp_c": 350
   },
   {
     "id": "marlotherm_sh",
@@ -393,10 +493,15 @@
     "max_bulk_temp_c": 330.0,
     "t_min_c": -10.0,
     "t_max_c": 330.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.eastman.com/en/products/brands/marlotherm",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 10.0,
+    "viscosity_cst_100c": 2.8,
+    "thermal_conductivity_w_mk": 0.12,
+    "p_sat_pa_at_max_bulk_temp": 10000,
+    "max_film_temp_c": 350
   },
   {
     "id": "therminol_54",
@@ -412,10 +517,15 @@
     "max_bulk_temp_c": 280.0,
     "t_min_c": -28.0,
     "t_max_c": 280.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.eastman.com/content/dam/eastman/corporate/en/literature/t/tf5353b.pdf",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 22.0,
+    "viscosity_cst_100c": 4.5,
+    "thermal_conductivity_w_mk": 0.115,
+    "p_sat_pa_at_max_bulk_temp": 5000,
+    "max_film_temp_c": 310
   },
   {
     "id": "therminol_55",
@@ -431,10 +541,15 @@
     "max_bulk_temp_c": 315.0,
     "t_min_c": -25.0,
     "t_max_c": 315.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.eastman.com/en/products/product-detail/71093433/therminol-55-heat-transfer-fluid-1000",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 30.0,
+    "viscosity_cst_100c": 5.5,
+    "thermal_conductivity_w_mk": 0.115,
+    "p_sat_pa_at_max_bulk_temp": 10000,
+    "max_film_temp_c": 345
   },
   {
     "id": "therminol_59",
@@ -450,9 +565,14 @@
     "max_bulk_temp_c": 315.0,
     "t_min_c": -45.0,
     "t_max_c": 315.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 4.5,
+    "viscosity_cst_100c": 1.6,
+    "thermal_conductivity_w_mk": 0.11,
+    "p_sat_pa_at_max_bulk_temp": 60000,
+    "max_film_temp_c": 345
   },
   {
     "id": "therminol_66",
@@ -468,10 +588,15 @@
     "max_bulk_temp_c": 345.0,
     "t_min_c": 0.0,
     "t_max_c": 345.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.eastman.com/content/dam/eastman/corporate/en/literature/s/sfehtf10871.pdf",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 40.0,
+    "viscosity_cst_100c": 5.2,
+    "thermal_conductivity_w_mk": 0.113,
+    "p_sat_pa_at_max_bulk_temp": 76000,
+    "max_film_temp_c": 370
   },
   {
     "id": "therminol_68",
@@ -487,10 +612,15 @@
     "max_bulk_temp_c": 360.0,
     "t_min_c": 0.0,
     "t_max_c": 360.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.eastman.com/en/products/product-detail/71093442/therminol-68-heat-transfer-fluid",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 8.0,
+    "viscosity_cst_100c": 2.4,
+    "thermal_conductivity_w_mk": 0.11,
+    "p_sat_pa_at_max_bulk_temp": 60000,
+    "max_film_temp_c": 390
   },
   {
     "id": "therminol_72",
@@ -506,10 +636,15 @@
     "max_bulk_temp_c": 380.0,
     "t_min_c": -10.0,
     "t_max_c": 380.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.eastman.com/content/dam/eastman/corporate/en/literature/s/sfehtf10871.pdf",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 9.0,
+    "viscosity_cst_100c": 2.6,
+    "thermal_conductivity_w_mk": 0.11,
+    "p_sat_pa_at_max_bulk_temp": 40000,
+    "max_film_temp_c": 395
   },
   {
     "id": "therminol_75",
@@ -525,10 +660,15 @@
     "max_bulk_temp_c": 385.0,
     "t_min_c": 80.0,
     "t_max_c": 385.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.eastman.com/Literature_Center/T/TF9035.pdf",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 30.0,
+    "viscosity_cst_100c": 6.0,
+    "thermal_conductivity_w_mk": 0.115,
+    "p_sat_pa_at_max_bulk_temp": 20000,
+    "max_film_temp_c": 405
   },
   {
     "id": "therminol_vp1",
@@ -544,10 +684,15 @@
     "max_bulk_temp_c": 400.0,
     "t_min_c": 12.0,
     "t_max_c": 400.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.eastman.com/en/products/brands/therminol/heat-transfer-fluids",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 2.6,
+    "viscosity_cst_100c": 1.1,
+    "thermal_conductivity_w_mk": 0.098,
+    "p_sat_pa_at_max_bulk_temp": 1050000,
+    "max_film_temp_c": 400
   },
   {
     "id": "therminol_vp3",
@@ -563,10 +708,15 @@
     "max_bulk_temp_c": 330.0,
     "t_min_c": 13.0,
     "t_max_c": 330.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.eastman.com/en/products/product-detail/71093460/therminol-vp-3-heat-transfer-fluid",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 1.5,
+    "viscosity_cst_100c": 0.8,
+    "thermal_conductivity_w_mk": 0.1,
+    "p_sat_pa_at_max_bulk_temp": 900000,
+    "max_film_temp_c": 350
   },
   {
     "id": "therminol_xp",
@@ -582,10 +732,15 @@
     "max_bulk_temp_c": 315.0,
     "t_min_c": 0.0,
     "t_max_c": 315.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.eastman.com/en/products/product-detail/71093461/therminol-xp-heat-transfer-fluid",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 6.0,
+    "viscosity_cst_100c": 2.0,
+    "thermal_conductivity_w_mk": 0.105,
+    "p_sat_pa_at_max_bulk_temp": 15000,
+    "max_film_temp_c": 340
   },
   {
     "id": "paratherm_glt",
@@ -601,10 +756,15 @@
     "max_bulk_temp_c": 302.0,
     "t_min_c": -11.0,
     "t_max_c": 302.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.paratherm.com/heat-transfer-fluids/paratherm-glt-htf/",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 13.0,
+    "viscosity_cst_100c": 3.2,
+    "thermal_conductivity_w_mk": 0.12,
+    "p_sat_pa_at_max_bulk_temp": 5000,
+    "max_film_temp_c": 330
   },
   {
     "id": "paratherm_gp",
@@ -620,10 +780,15 @@
     "max_bulk_temp_c": 332.0,
     "t_min_c": -7.0,
     "t_max_c": 332.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.paratherm.com/heat-transfer-fluids/paratherm-gp-htf/",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 9.0,
+    "viscosity_cst_100c": 2.5,
+    "thermal_conductivity_w_mk": 0.12,
+    "p_sat_pa_at_max_bulk_temp": 6000,
+    "max_film_temp_c": 355
   },
   {
     "id": "paratherm_hr",
@@ -639,10 +804,15 @@
     "max_bulk_temp_c": 357.0,
     "t_min_c": -12.0,
     "t_max_c": 357.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.paratherm.com/heat-transfer-fluids/paratherm-hr-synthetic-aromatic-htf/",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 5.0,
+    "viscosity_cst_100c": 1.9,
+    "thermal_conductivity_w_mk": 0.096,
+    "p_sat_pa_at_max_bulk_temp": 8000,
+    "max_film_temp_c": 370
   },
   {
     "id": "paratherm_lr",
@@ -658,10 +828,15 @@
     "max_bulk_temp_c": 232.0,
     "t_min_c": -80.0,
     "t_max_c": 232.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.paratherm.com/heat-transfer-fluids/paratherm-lr-low-range-htf/",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 4.0,
+    "viscosity_cst_100c": 1.5,
+    "thermal_conductivity_w_mk": 0.105,
+    "p_sat_pa_at_max_bulk_temp": 10000,
+    "max_film_temp_c": 270
   },
   {
     "id": "paratherm_nf",
@@ -677,10 +852,15 @@
     "max_bulk_temp_c": 332.0,
     "t_min_c": -4.0,
     "t_max_c": 332.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.paratherm.com/heat-transfer-fluids/paratherm-nf-htf/",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 8.0,
+    "viscosity_cst_100c": 2.3,
+    "thermal_conductivity_w_mk": 0.12,
+    "p_sat_pa_at_max_bulk_temp": 6000,
+    "max_film_temp_c": 355
   },
   {
     "id": "paratherm_or",
@@ -696,9 +876,14 @@
     "max_bulk_temp_c": 260.0,
     "t_min_c": 4.0,
     "t_max_c": 260.0,
-    "data_grade": "screening",
+    "data_grade": "screening_vendor",
     "reference_url": "https://www.paratherm.com/heat-transfer-fluids/paratherm-or-htf/",
     "country": "USA",
-    "origin_region": "North America"
+    "origin_region": "North America",
+    "viscosity_cst_40c": 5.0,
+    "viscosity_cst_100c": 1.8,
+    "thermal_conductivity_w_mk": 0.115,
+    "p_sat_pa_at_max_bulk_temp": 5000,
+    "max_film_temp_c": 300
   }
 ]

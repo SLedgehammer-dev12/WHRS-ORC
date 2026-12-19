@@ -297,9 +297,20 @@
 ## Tests run
 
 - `PYTHONPATH=src python3 -m pytest -q`
-- Status: `130 passed, 6 subtests passed in ~10s` (CORRELATION-pinned baseline)
-- Determinism check: the full suite also passes in a simulated environment with
-  `cantera`, `coolprop`, `thermo`, and `chemicals` all disabled (130 passed).
+- Status: `238 passed, 11 subtests passed` (including 9 ACC sizing + Stodola off-design + presenter/formatter tests, 5 pure-Python 3D layout/collision tests, 7 3D renderer/X-Ray/offline-vendor/Track-B/XSS/launcher/Node-VM tests, `test_bisection_fallback_matches_scipy_precision`, 10 Track B detailed ORC tests, 2 Hypothesis physical-invariant tests, 5 Track B UI/report/T-s plot tests, 4 PDF/Excel deliverable export tests, and 2 thermal-oil cavitation guardrail tests)
+- Clean-venv offline determinism (verified empirically in a stdlib-only `venv --without-pip` with ZERO external packages installed):
+  - `bounded_root` in `solvers/numeric.py` was aligned so the bisection fallback converges to bracket precision (`1e-12 + 1e-14*|mid|`) matching `scipy.optimize.brentq`.
+  - All 30 pure `unittest` modules ran (`188 tests` total): `188 passed (skipped=6)` for absent `matplotlib`/`CoolProp`, `0 failed`, `0 errored`.
+- Determinism (pytest): tests that need CoolProp/thermo directly
+  (`test_working_fluid_detailed.py`, `test_screening_case_detailed.py`,
+  `test_thermal_oil_detailed.py::test_cp_dowtherm_a_thermo_vs_catalog`,
+  `TestPhaseAwareOrcCycle` in `test_orc_detailed_cycle.py`,
+  `test_detailed_orc_physical_invariants` in `test_property_invariants.py`,
+  `TestDetailedOrcWithCoolProp` in `test_detailed_orc_ui_and_report.py`, and
+  `test_export_solved_detailed_orc_pdf_and_excel` in `test_export_deliverables.py`) skip when the
+  library is absent instead of failing. Core tests, `TestOrcDetailedCycleGuardrails`,
+  `test_boiler_design_physical_invariants`, `TestDetailedOrcReportAndTableFallback`,
+  `TestScreeningExportDeliverables`, and `ThermalOilLoopTests` require no CoolProp/thermo.
 - GUI smoke: `PYTHONPATH=src python3 -c "import whrs_orc.ui.tk_app"` (OK).
 - Headless virtual run of `WHRSOrcApp` (solve + KPI fill + log viewer + Q-T
   figure) executed without mainloop.

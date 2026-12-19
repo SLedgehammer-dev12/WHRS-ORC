@@ -7,22 +7,22 @@
 - [x] Define `RESULT_SCHEMA.md`.
 - [x] Define `VALIDATION_RULES.md`.
 - [x] Define `TEST_STRATEGY.md`.
-- [ ] Freeze KPI definitions and naming for gross vs net power.
-- [ ] Define minimum validation rules for pinch, stack temperature, closure error, and oil limits.
-- [ ] Decide first-release property backend matrix.
+- [x] Freeze KPI definitions and naming for gross vs net power.
+- [x] Define minimum validation rules for pinch, stack temperature, closure error, and oil limits.
+- [x] Decide first-release property backend matrix.
 
 ## Priority 2 - prepare data and references
 
-- [ ] Build a fluid-data inventory from `HRS ORC/` and `HRS ORC Version 2/`.
-- [ ] Define thermal-oil catalog format and source traceability fields.
-- [ ] Define exhaust-gas composition presets and manual-entry rules.
+- [x] Build a fluid-data inventory from `HRS ORC/` and `HRS ORC Version 2/`.
+- [x] Define thermal-oil catalog format and source traceability fields.
+- [x] Define exhaust-gas composition presets and manual-entry rules.
 - [x] Collect at least 3 benchmark study cases for regression testing.
 
 ## Priority 3 - prepare implementation contracts
 
 - [x] Define result schema with values, warnings, assumptions, calc_trace, and blocked state.
 - [x] Create `EXHAUST_BOILER_CODE_READY_SPEC.md`.
-- [ ] Define the first equipment modules:
+- [x] Define the first equipment modules:
   - [x] exhaust source
   - [x] waste heat boiler
   - [x] thermal-oil loop
@@ -46,3 +46,13 @@
 - [x] Add report/export actions in the UI shell.
 - [x] Add animated flow direction and click-to-inspect equipment details to the process diagram.
 - [x] Add a user-selectable multi-stage ORC heater train skeleton.
+
+## Priority 5 - Track B and release hardening
+
+- [x] Implement phase-aware subcritical detailed ORC thermodynamic cycle (`orc_detailed_cycle.py`).
+- [x] Add $T$-$s$ cycle diagram with saturation dome (`ts_plot.py`) and desktop dialog (`tk_app.py`).
+- [x] Add industrial ReportLab PDF and live-formula openpyxl Excel exporters (`export_deliverables.py`).
+- [x] Add Hypothesis physical-invariant tests (`test_property_invariants.py`).
+- [x] Add off-design turbomachinery maps and detailed condenser sizing.
+- [ ] Evaluate PySide6 / web UI migration after Track B stabilization.
+- [ ] Cut next tagged release after final review.

@@ -115,6 +115,70 @@ class ThermalOilLoopTests(unittest.TestCase):
         self.assertAlmostEqual(result.values["q_loop_loss_w"].value_si, 440_000.0, delta=10.0)
         self.assertAlmostEqual(result.values["delta_t_loop_k"].value_si, 10.0, places=2)
 
+    def test_catalog_oil_low_pressure_triggers_cavitation_warning(self) -> None:
+        fluid = FluidSpec(
+            fluid_id="therminol_66",
+            display_name="Therminol 66",
+            kind=FluidKind.THERMAL_OIL,
+            property_model=PropertyModelSpec(backend_id=PropertyBackend.CORRELATION),
+        )
+        request = ThermalOilLoopRequest(
+            equipment_id="loop_cav",
+            mode=ThermalOilLoopMode.ADIABATIC_LINK,
+            oil_supply_stream=ProcessStream(
+                stream_id="supply",
+                display_name="supply",
+                fluid=fluid,
+                mass_flow_kg_s=20.0,
+                inlet=StatePoint(tag="supply_in", temp_k=c_to_k(260.0), pressure_pa=101_325.0),
+            ),
+            oil_return_stream=ProcessStream(
+                stream_id="return",
+                display_name="return",
+                fluid=fluid,
+                mass_flow_kg_s=20.0,
+                inlet=StatePoint(tag="return_in", temp_k=c_to_k(180.0), pressure_pa=101_325.0),
+            ),
+        )
+
+        result = solve_thermal_oil_loop(request)
+
+        self.assertEqual(result.status, ResultStatus.WARNING)
+        self.assertIn("oil_vapor_pressure_margin_pa", result.values)
+        self.assertTrue(any(w.code == "VAL-OIL-CAV" for w in result.warnings))
+
+    def test_catalog_oil_pressurized_blanket_clears_cavitation_warning(self) -> None:
+        fluid = FluidSpec(
+            fluid_id="therminol_66",
+            display_name="Therminol 66",
+            kind=FluidKind.THERMAL_OIL,
+            property_model=PropertyModelSpec(backend_id=PropertyBackend.CORRELATION),
+        )
+        request = ThermalOilLoopRequest(
+            equipment_id="loop_ok",
+            mode=ThermalOilLoopMode.ADIABATIC_LINK,
+            oil_supply_stream=ProcessStream(
+                stream_id="supply",
+                display_name="supply",
+                fluid=fluid,
+                mass_flow_kg_s=20.0,
+                inlet=StatePoint(tag="supply_in", temp_k=c_to_k(260.0), pressure_pa=300_000.0),
+            ),
+            oil_return_stream=ProcessStream(
+                stream_id="return",
+                display_name="return",
+                fluid=fluid,
+                mass_flow_kg_s=20.0,
+                inlet=StatePoint(tag="return_in", temp_k=c_to_k(180.0), pressure_pa=300_000.0),
+            ),
+        )
+
+        result = solve_thermal_oil_loop(request)
+
+        self.assertEqual(result.status, ResultStatus.SUCCESS)
+        self.assertGreater(result.values["oil_vapor_pressure_margin_pa"].value_si, 50_000.0)
+        self.assertFalse(any(w.code == "VAL-OIL-CAV" for w in result.warnings))
+
 
 if __name__ == "__main__":
     unittest.main()

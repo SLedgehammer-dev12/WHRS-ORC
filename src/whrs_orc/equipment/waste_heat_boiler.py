@@ -19,6 +19,7 @@ from whrs_orc.properties.exhaust_properties import ExhaustPropertyProvider
 from whrs_orc.properties.thermal_oil_detailed import ThermalOilDetailedProvider
 from whrs_orc.properties.thermal_oil_properties import ThermalOilPropertyProvider
 from whrs_orc.solvers.numeric import bounded_root
+from whrs_orc.solvers.design_drivers import solve_design_driver, DesignDriverResult, get_design_driver
 from whrs_orc.solvers.validation_rules import (
     ValidationAction,
     validate_composition_sum,
@@ -28,6 +29,7 @@ from whrs_orc.solvers.validation_rules import (
     validate_positive_mass_flow,
     validate_state_temperature,
 )
+from whrs_orc.properties.dew_point import check_stack_dew_risk
 
 
 MODEL_NAME = "waste_heat_boiler"
@@ -170,7 +172,15 @@ def _solve_performance(
         )
 
     result = _base_boiler_result(request)
-    _add_boiler_metrics(result, q_available, q_gas, q_oil, eta_boiler, closure_error, closure_ratio, min_delta_t, profile["ua_total_w_k"])
+    ex_dest, ex_eff = _compute_exergy_destruction(
+        request, exhaust_provider, oil_provider,
+        exhaust_in_k, exhaust_out_k, oil_in_k, oil_out_k
+    )
+    _add_boiler_metrics(
+        result, q_available, q_gas, q_oil, eta_boiler,
+        closure_error, closure_ratio, min_delta_t, profile["ua_total_w_k"],
+        exergy_destruction_w=ex_dest, exergy_efficiency=ex_eff
+    )
     _add_rough_sizing(result, request, oil_provider, profile, exhaust_in_k, oil_out_k)
     result.solved_streams["resolved_exhaust_stream"] = request.exhaust_stream
     result.solved_streams["resolved_oil_stream"] = request.oil_stream
@@ -218,24 +228,24 @@ def _solve_design(
     if request.design_target is None:
         return _blocked("VAL-BOILER-003", "Design mode requires exactly one governing design driver.", request, source="boiler_design")
 
+    driver_type = request.design_target.design_driver
+    driver = get_design_driver(driver_type)
+    if driver is None:
+        return _blocked("VAL-BOILER-005", f"Design driver `{driver_type}` not implemented.", request, source="boiler_design")
+
+    # Compute common context values
     exhaust_in_k = request.exhaust_stream.inlet.temp_k
     oil_in_k = request.oil_stream.inlet.temp_k
     assert exhaust_in_k is not None and oil_in_k is not None
 
-    driver = request.design_target.design_driver
-    target = request.design_target.target_value_si
     oil_limits = request.oil_stream.fluid.limits or oil_provider.limits(request.oil_stream.fluid)
     max_oil_k = request.constraints.max_oil_bulk_temp_k or (oil_limits.max_bulk_temp_k if oil_limits is not None else None)
 
     stack_basis_k = request.constraints.stack_min_temp_k
-    if driver is BoilerDesignDriver.MINIMUM_STACK_TEMPERATURE:
-        stack_basis_k = target
+    if driver_type is BoilerDesignDriver.MINIMUM_STACK_TEMPERATURE:
+        stack_basis_k = request.design_target.target_value_si
     if stack_basis_k is None:
-        return _blocked(
-            "VAL-STACK-REQ",
-            "Design mode requires a stack minimum basis or the minimum-stack-temperature design driver.",
-            request,
-        )
+        return _blocked("VAL-STACK-REQ", "Design mode requires a stack minimum basis.", request)
     if exhaust_in_k <= stack_basis_k:
         return _blocked("VAL-STACK-001", "Exhaust inlet temperature must be above the selected stack minimum temperature.", request)
 
@@ -246,194 +256,86 @@ def _solve_design(
         request.exhaust_stream.inlet.pressure_pa,
     ).value
 
-    if driver is BoilerDesignDriver.MINIMUM_PINCH_APPROACH or driver is BoilerDesignDriver.TARGET_UA:
-        return _solve_design_qt_driver(
-            request,
-            exhaust_provider,
-            oil_provider,
-            driver,
-            target,
-            q_available=q_available,
-            exhaust_in_k=exhaust_in_k,
-            oil_in_k=oil_in_k,
-            max_oil_k=max_oil_k,
-            stack_basis_k=stack_basis_k,
-        )
+    try:
+        driver_result: DesignDriverResult = solve_design_driver(request, exhaust_provider, oil_provider)
+    except ValueError as e:
+        msg = str(e)
+        if msg.startswith("VAL-"):
+            code, _, reason = msg.partition(": ")
+            return _blocked(code, reason, request, source="boiler_design")
+        return _blocked("VAL-BOILER-009", msg, request, source="boiler_design")
 
-    if driver is BoilerDesignDriver.MINIMUM_STACK_TEMPERATURE:
-        q_target = q_available
-        exhaust_out_k = stack_basis_k
-        design_basis = "Transferred heat is governed by available exhaust heat above the selected stack floor."
-    elif driver is BoilerDesignDriver.TARGET_BOILER_EFFICIENCY:
-        if not 0.0 <= target <= 1.0:
-            return _blocked("VAL-BOILER-004", "Target boiler efficiency must be between 0 and 1.", request, source="boiler_design")
-        q_target = target * q_available
-        exhaust_out_k, achieved_q_per_kg = exhaust_provider.solve_outlet_temp_k(
-            request.exhaust_stream.fluid,
-            exhaust_in_k,
-            q_target / request.exhaust_stream.mass_flow_kg_s,
-            pressure_pa=request.exhaust_stream.inlet.pressure_pa,
-            minimum_temp_k=stack_basis_k,
-        )
-        q_target = achieved_q_per_kg * request.exhaust_stream.mass_flow_kg_s
-        design_basis = "Transferred heat is governed by the selected target boiler efficiency."
-    elif driver is BoilerDesignDriver.TARGET_OIL_OUTLET_TEMPERATURE:
-        if target <= oil_in_k:
-            return _blocked("VAL-BOILER-004", "Target oil outlet temperature must be greater than oil inlet temperature.", request, source="boiler_design")
-        if max_oil_k is not None and target > max_oil_k:
-            return _blocked("VAL-OIL-001", "Target oil outlet temperature exceeds the oil bulk temperature limit.", request)
-        q_target = request.oil_stream.mass_flow_kg_s * oil_provider.heat_gain_j_kg(
-            request.oil_stream.fluid,
-            oil_in_k,
-            target,
-        ).value
-        exhaust_out_k, achieved_q_per_kg = exhaust_provider.solve_outlet_temp_k(
-            request.exhaust_stream.fluid,
-            exhaust_in_k,
-            q_target / request.exhaust_stream.mass_flow_kg_s,
-            pressure_pa=request.exhaust_stream.inlet.pressure_pa,
-            minimum_temp_k=stack_basis_k,
-        )
-        q_target = achieved_q_per_kg * request.exhaust_stream.mass_flow_kg_s
-        design_basis = "Transferred heat is governed by the selected oil outlet temperature target."
-    else:
+    # Validate pinch after solve
+    min_delta_t = min(
+        request.exhaust_stream.inlet.temp_k - driver_result.oil_out_k,
+        driver_result.exhaust_out_k - request.oil_stream.inlet.temp_k,
+        driver_result.profile["pinch_k"]
+    )
+    from whrs_orc.solvers.validation_rules import validate_minimum_temperature_approach
+    minimum_required_delta_t = request.constraints.min_pinch_delta_t_k or 0.0
+    approach_issues = validate_minimum_temperature_approach(
+        min_delta_t,
+        minimum_delta_t_k=minimum_required_delta_t,
+        source="boiler",
+    )
+    if approach_issues:
+        first = approach_issues[0]
         return _blocked(
-            "VAL-BOILER-005",
-            f"Design driver `{driver}` is planned but not implemented in the first coding pass.",
+            first.code,
+            first.message,
             request,
-            source="boiler_design",
+            source=first.source,
+            suggested_action=(
+                "Relax the requested boiler duty, increase the allowed stack outlet temperature, or adjust the oil target so the exchanger minimum approach stays positive."
+            ),
         )
 
-    if q_target > q_available * (1.0 + request.constraints.max_closure_fraction):
-        return _blocked("VAL-BOILER-001", "Requested design duty exceeds available exhaust heat.", request)
-
-    oil_out_k, achieved_oil_q_per_kg = oil_provider.solve_outlet_temp_k(
-        request.oil_stream.fluid,
-        oil_in_k,
-        q_target / request.oil_stream.mass_flow_kg_s,
-        upper_bound_temp_k=max_oil_k,
-    )
-    q_oil = achieved_oil_q_per_kg * request.oil_stream.mass_flow_kg_s
-    if max_oil_k is not None and oil_out_k >= max_oil_k and q_oil + 1.0 < q_target:
-        return _blocked("VAL-OIL-001", "Required design duty exceeds the allowed oil bulk temperature limit.", request)
-
-    profile = _build_qt_profile(
-        request,
-        exhaust_provider,
-        oil_provider,
-        q_total_w=min(q_target, q_oil),
-        exhaust_in_k=exhaust_in_k,
-        oil_in_k=oil_in_k,
-        stack_min_k=stack_basis_k,
-    )
     return _compose_design_result(
         request,
         exhaust_provider,
         oil_provider,
         q_available=q_available,
-        q_target=q_target,
-        exhaust_out_k=exhaust_out_k,
-        oil_out_k=oil_out_k,
-        design_basis=design_basis,
-        driver=driver,
-        target=target,
-        profile=profile,
+        q_target=driver_result.q_target,
+        exhaust_out_k=driver_result.exhaust_out_k,
+        oil_out_k=driver_result.oil_out_k,
+        design_basis=driver_result.design_basis,
+        driver=request.design_target.design_driver,
+        target=request.design_target.target_value_si,
+        profile=driver_result.profile,
     )
 
 
-def _solve_design_qt_driver(
+def _attach_design_dew_risk(
+    result: ResultEnvelope,
     request: WasteHeatBoilerRequest,
-    exhaust_provider: ExhaustPropertyProvider,
-    oil_provider: ThermalOilPropertyProvider,
-    driver: BoilerDesignDriver,
-    target: float,
-    *,
-    q_available: float,
-    exhaust_in_k: float,
-    oil_in_k: float,
-    max_oil_k: float | None,
-    stack_basis_k: float,
-) -> ResultEnvelope:
-    if target <= 0.0:
-        return _blocked("VAL-BOILER-004", "Design driver target must be positive.", request, source="boiler_design")
-
-    oil_out_low = oil_in_k + 1.0
-    oil_out_high = max_oil_k if max_oil_k is not None else exhaust_in_k - 1.0
-    oil_out_high = min(oil_out_high, exhaust_in_k - 1.0)
-    if oil_out_high <= oil_out_low:
-        return _blocked("VAL-BOILER-006", "Oil outlet temperature range leaves no design freedom for this driver.", request, source="boiler_design")
-
-    if driver is BoilerDesignDriver.MINIMUM_PINCH_APPROACH:
-        def design_func(oil_out_k: float) -> float:
-            profile, _, _, _ = _design_profile_for_oil_out(
-                request, exhaust_provider, oil_provider, oil_out_k, exhaust_in_k, oil_in_k, stack_basis_k
-            )
-            return profile["pinch_k"]
-
-        f_low = design_func(oil_out_low) - target
-        f_high = design_func(oil_out_high) - target
-        if f_high > 0.0:
-            return _blocked(
-                "VAL-BOILER-007",
-                "Selected minimum pinch approach is below what any achievable duty can provide.",
-                request,
-                source="boiler_design",
-            )
-        if f_low < 0.0:
-            return _blocked(
-                "VAL-BOILER-008",
-                "Selected minimum pinch approach cannot be reached within the allowed oil temperature range.",
-                request,
-                source="boiler_design",
-            )
-        oil_out_k, _ = bounded_root(design_func, oil_out_low, oil_out_high, target, tolerance=0.05)
-        design_basis = f"Transferred heat is governed by the selected minimum pinch approach of {target:.1f} K."
-    else:
-        def design_func(oil_out_k: float) -> float:
-            profile, _, _, _ = _design_profile_for_oil_out(
-                request, exhaust_provider, oil_provider, oil_out_k, exhaust_in_k, oil_in_k, stack_basis_k
-            )
-            return profile["ua_total_w_k"]
-
-        f_low = design_func(oil_out_low) - target
-        f_high = design_func(oil_out_high) - target
-        if f_low > 0.0:
-            return _blocked(
-                "VAL-BOILER-007",
-                "Selected target UA is below the minimum achievable for this design.",
-                request,
-                source="boiler_design",
-            )
-        if f_high < 0.0:
-            return _blocked(
-                "VAL-BOILER-008",
-                "Selected target UA exceeds what this exhaust and oil duty can achieve.",
-                request,
-                source="boiler_design",
-            )
-        oil_out_k, _ = bounded_root(design_func, oil_out_low, oil_out_high, target, tolerance=1.0)
-        design_basis = f"Transferred heat is governed by the selected target UA of {target:.1f} W/K."
-
-    profile, q_target, exhaust_out_k, q_gas_actual = _design_profile_for_oil_out(
-        request, exhaust_provider, oil_provider, oil_out_k, exhaust_in_k, oil_in_k, stack_basis_k
+    stack_temp_k: float,
+) -> None:
+    """Attach dew-point risk warnings/assumptions to design mode result (never blocks)."""
+    resolved = result.solved_streams.get("resolved_exhaust_stream")
+    if resolved is None or resolved.outlet is None or resolved.outlet.temp_k is None:
+        return
+    y_h2o = None
+    composition = resolved.fluid.composition
+    if composition is not None:
+        for component in composition.components:
+            if component.component_id.lower() in {"h2o", "water"}:
+                y_h2o = component.fraction
+                break
+    p_exhaust_pa = resolved.outlet.pressure_pa or request.exhaust_stream.inlet.pressure_pa
+    # Get fuel sulfur and SO3 from request parameters or case_context
+    fuel_sulfur_ppm = request.parameters.get("fuel_sulfur_ppm") or request.case_context.get("fuel_sulfur_ppm")
+    so3_ppm = request.parameters.get("so3_ppm") or request.case_context.get("so3_ppm")
+    warnings, assumptions = check_stack_dew_risk(
+        stack_temp_k,
+        p_exhaust_pa,
+        y_h2o=y_h2o,
+        fuel_sulfur_ppm=fuel_sulfur_ppm,
+        so3_ppm=so3_ppm,
     )
-    if q_target > q_available * (1.0 + request.constraints.max_closure_fraction):
-        return _blocked("VAL-BOILER-001", "Requested design duty exceeds available exhaust heat.", request)
-
-    oil_out_k = profile["boundaries"][0][2]
-    return _compose_design_result(
-        request,
-        exhaust_provider,
-        oil_provider,
-        q_available=q_available,
-        q_target=min(q_target, q_gas_actual),
-        exhaust_out_k=exhaust_out_k,
-        oil_out_k=oil_out_k,
-        design_basis=design_basis,
-        driver=driver,
-        target=target,
-        profile=profile,
-    )
+    if warnings:
+        result.status = ResultStatus.WARNING
+        result.warnings.extend(warnings)
+    result.assumptions.extend(assumptions)
 
 
 def _compose_design_result(
@@ -485,7 +387,15 @@ def _compose_design_result(
         )
 
     result = _base_boiler_result(request)
-    _add_boiler_metrics(result, q_available, q_gas, q_oil, eta_boiler, closure_error, closure_ratio, min_delta_t, profile["ua_total_w_k"])
+    ex_dest, ex_eff = _compute_exergy_destruction(
+        request, exhaust_provider, oil_provider,
+        exhaust_in_k, exhaust_out_k, oil_in_k, oil_out_k
+    )
+    _add_boiler_metrics(
+        result, q_available, q_gas, q_oil, eta_boiler,
+        closure_error, closure_ratio, min_delta_t, profile["ua_total_w_k"],
+        exergy_destruction_w=ex_dest, exergy_efficiency=ex_eff
+    )
     _add_rough_sizing(result, request, oil_provider, profile, exhaust_in_k, oil_out_k)
     result.solved_streams["resolved_exhaust_stream"] = replace(
         request.exhaust_stream,
@@ -495,6 +405,10 @@ def _compose_design_result(
         request.oil_stream,
         outlet=StatePoint(tag=f"{request.oil_stream.inlet.tag}_out", temp_k=oil_out_k, pressure_pa=request.oil_stream.inlet.pressure_pa),
     )
+
+    # Dew-point validation for design mode (warning only, never blocks)
+    _attach_design_dew_risk(result, request, exhaust_out_k)
+
     result.metadata.update(
         {
             "calculation_mode": request.mode,
@@ -583,13 +497,33 @@ def _add_rough_sizing(
     if max_film_k is None:
         max_film_k = oil_provider.max_film_temp_k(request.oil_stream.fluid)
     if max_film_k is not None:
-        film_estimate_k = 0.5 * (exhaust_in_k + oil_out_k)
+        # Improved film temperature correlation (API 530 / ISO 13705 style)
+        # For counterflow heat exchanger, oil film temperature on the cold side:
+        # T_film ≈ T_oil_bulk + 0.5 * (T_wall - T_oil_bulk)
+        # Wall temperature approximated from heat transfer coefficients:
+        # T_wall ≈ (h_gas * T_gas_bulk + h_oil * T_oil_bulk) / (h_gas + h_oil)
+        # For screening, use typical HTC ratio: h_gas ≈ 30-50 W/m2/K, h_oil ≈ 500-2000 W/m2/K
+        # Simplified: T_wall ≈ T_gas_bulk * (1 - R) + T_oil_bulk * R where R ≈ h_oil/(h_gas+h_oil) ≈ 0.9
+        # Thus: T_film ≈ T_oil_bulk + 0.5 * (0.9*T_oil_bulk + 0.1*T_gas_bulk - T_oil_bulk)
+        #       = T_oil_bulk + 0.5 * (0.1*T_gas_bulk - 0.1*T_oil_bulk)
+        #       = T_oil_bulk + 0.05 * (T_gas_bulk - T_oil_bulk)
+        # For conservative screening, use the hot-side inlet gas temperature
+        gas_bulk_k = exhaust_in_k  # Conservative: use hot-side inlet
+        oil_bulk_k = 0.5 * (request.oil_stream.inlet.temp_k + oil_out_k)
+        if oil_bulk_k is None:
+            oil_bulk_k = oil_out_k
+
+        # Simplified correlation: T_film = T_oil_bulk + 0.3 * (T_gas_hot - T_oil_bulk)
+        # This is a conservative screening estimate accounting for higher gas-side HTC
+        film_estimate_k = oil_bulk_k + 0.3 * (gas_bulk_k - oil_bulk_k)
+
         result.assumptions.append(
             AssumptionRecord(
                 code="ASM-OIL-FILM",
                 message=(
-                    f"Estimated oil film temperature {film_estimate_k - 273.15:.1f} C is approximated as "
-                    f"(T_exhaust_in + T_oil_out) / 2."
+                    f"Estimated oil film temperature {film_estimate_k - 273.15:.1f} C using screening correlation: "
+                    f"T_film = T_oil_bulk + 0.3*(T_gas_hot - T_oil_bulk). "
+                    f"T_gas_hot={gas_bulk_k-273.15:.1f}C, T_oil_bulk={oil_bulk_k-273.15:.1f}C."
                 ),
                 source="waste_heat_boiler",
             )
@@ -622,14 +556,67 @@ def _build_qt_profile(
     oil_in_k: float,
     stack_min_k: float,
     segments: int = QT_SEGMENTS,
+    adaptive: bool = True,
+    refine_tol_k: float = 0.5,
 ) -> dict:
+    """Build Q-T profile with adaptive segmentation and spline-based pinch detection.
+
+    Args:
+        adaptive: If True, use adaptive segmentation based on temperature gradients.
+        refine_tol_k: Target temperature resolution for adaptive refinement (K).
+    """
     mass_exh = request.exhaust_stream.mass_flow_kg_s
     mass_oil = request.oil_stream.mass_flow_kg_s
     pressure_pa = request.exhaust_stream.inlet.pressure_pa
     exhaust_fluid = request.exhaust_stream.fluid
     oil_fluid = request.oil_stream.fluid
-    step_w = q_total_w / segments
 
+    # Phase 1: Coarse equal-heat segmentation
+    boundaries = _compute_qt_boundaries(
+        exhaust_provider, exhaust_fluid, exhaust_in_k, mass_exh,
+        oil_provider, oil_fluid, oil_in_k, mass_oil,
+        q_total_w, pressure_pa, stack_min_k, segments
+    )
+
+    # Phase 2: Adaptive refinement where ΔT gradient is high
+    if adaptive:
+        boundaries = _adaptive_refine_boundaries(
+            boundaries, exhaust_provider, exhaust_fluid, exhaust_in_k, mass_exh,
+            oil_provider, oil_fluid, oil_in_k, mass_oil,
+            q_total_w, pressure_pa, stack_min_k, refine_tol_k
+        )
+
+    # Phase 3: Spline-based pinch detection (finds true minimum between nodes)
+    pinch_k = _spline_pinch_detection(boundaries)
+
+    # Phase 4: UA integration using refined segments
+    ua_total_w_k = _compute_ua_from_boundaries(boundaries)
+
+    return {
+        "q_total_w": q_total_w,
+        "segments": len(boundaries) - 1,
+        "boundaries": boundaries,
+        "pinch_k": pinch_k,
+        "ua_total_w_k": ua_total_w_k,
+    }
+
+
+def _compute_qt_boundaries(
+    exhaust_provider: ExhaustPropertyProvider,
+    exhaust_fluid,
+    exhaust_in_k: float,
+    mass_exh: float,
+    oil_provider: ThermalOilPropertyProvider,
+    oil_fluid,
+    oil_in_k: float,
+    mass_oil: float,
+    q_total_w: float,
+    pressure_pa: float,
+    stack_min_k: float,
+    segments: int,
+) -> list[tuple[float, float, float, float]]:
+    """Compute initial Q-T boundaries at equal-heat intervals."""
+    step_w = q_total_w / segments
     boundaries = []
     for index in range(segments + 1):
         q_w = index * step_w
@@ -649,13 +636,149 @@ def _build_qt_profile(
         else:
             t_oil_k, _ = oil_provider.solve_outlet_temp_k(oil_fluid, oil_in_k, cold_q_w / mass_oil)
         boundaries.append((q_w, t_gas_k, t_oil_k, t_gas_k - t_oil_k))
+    return boundaries
 
-    pinch_k = min(delta for _, _, _, delta in boundaries)
 
+def _adaptive_refine_boundaries(
+    boundaries: list[tuple[float, float, float, float]],
+    exhaust_provider: ExhaustPropertyProvider,
+    exhaust_fluid,
+    exhaust_in_k: float,
+    mass_exh: float,
+    oil_provider: ThermalOilPropertyProvider,
+    oil_fluid,
+    oil_in_k: float,
+    mass_oil: float,
+    q_total_w: float,
+    pressure_pa: float,
+    stack_min_k: float,
+    refine_tol_k: float,
+) -> list[tuple[float, float, float, float]]:
+    """Refine Q-T profile adaptively where ΔT gradient exceeds threshold."""
+    if len(boundaries) < 3:
+        return boundaries
+
+    refined = []
+    for i in range(len(boundaries) - 1):
+        q1, tg1, to1, dt1 = boundaries[i]
+        q2, tg2, to2, dt2 = boundaries[i + 1]
+
+        refined.append((q1, tg1, to1, dt1))
+
+        # Check if linear interpolation would miss a pinch
+        dt_grad = abs(dt2 - dt1) / (q2 - q1) if q2 > q1 else 0.0
+        if dt_grad > 0.05:  # Gradient threshold (K per unit Q)
+            # Midpoint refinement
+            q_mid = 0.5 * (q1 + q2)
+            t_gas_mid, _ = exhaust_provider.solve_outlet_temp_k(
+                exhaust_fluid, exhaust_in_k, q_mid / mass_exh,
+                pressure_pa=pressure_pa, minimum_temp_k=stack_min_k
+            )
+            cold_q_mid = q_total_w - q_mid
+            t_oil_mid, _ = oil_provider.solve_outlet_temp_k(
+                oil_fluid, oil_in_k, cold_q_mid / mass_oil
+            )
+            dt_mid = t_gas_mid - t_oil_mid
+
+            # Check if midpoint reveals tighter pinch
+            if dt_mid < min(dt1, dt2) - refine_tol_k:
+                refined.append((q_mid, t_gas_mid, t_oil_mid, dt_mid))
+
+    refined.append(boundaries[-1])
+    return refined
+
+
+def _spline_pinch_detection(boundaries: list[tuple[float, float, float, float]]) -> float:
+    """Find true minimum ΔT using cubic spline interpolation between nodes.
+
+    Uses piecewise cubic Hermite interpolation (PCHIP) to preserve monotonicity
+    and avoid overshoot near the pinch point.
+    """
+    if len(boundaries) < 2:
+        return min(delta for _, _, _, delta in boundaries)
+
+    # Extract Q and ΔT arrays
+    q_vals = [b[0] for b in boundaries]
+    dt_vals = [b[3] for b in boundaries]
+
+    # Discrete minimum (fallback)
+    discrete_min = min(dt_vals)
+
+    # For small profiles, just return discrete minimum
+    if len(q_vals) < 4:
+        return discrete_min
+
+    # PCHIP interpolation for robust pinch detection
+    try:
+        pinch_k = _pchip_minimum(q_vals, dt_vals)
+        # Validate: interpolated pinch should be within bounds
+        if pinch_k < min(dt_vals) - 1.0 or pinch_k > max(dt_vals) + 1.0:
+            return discrete_min
+        return pinch_k
+    except Exception:
+        return discrete_min
+
+
+def _pchip_minimum(x: list[float], y: list[float]) -> float:
+    """Piecewise Cubic Hermite Interpolating Polynomial (PCHIP) minimum finder.
+
+    Uses Fritsch-Carlson method for monotone-preserving interpolation.
+    Returns the minimum y value of the interpolant.
+    """
+    n = len(x)
+    if n < 2:
+        return min(y)
+
+    # Compute slopes
+    h = [x[i + 1] - x[i] for i in range(n - 1)]
+    delta = [(y[i + 1] - y[i]) / h[i] for i in range(n - 1)]
+
+    # Compute derivatives at nodes (Fritsch-Carlson)
+    d = [0.0] * n
+    d[0] = delta[0]
+    d[-1] = delta[-1]
+    for i in range(1, n - 1):
+        if delta[i - 1] * delta[i] <= 0.0:
+            d[i] = 0.0
+        else:
+            w1 = 2.0 * h[i] + h[i - 1]
+            w2 = h[i] + 2.0 * h[i - 1]
+            d[i] = (w1 + w2) / (w1 / delta[i - 1] + w2 / delta[i])
+
+    # Find minimum in each segment
+    min_val = min(y)
+    for i in range(n - 1):
+        if h[i] == 0.0:
+            continue
+        # PCHIP coefficients
+        a = y[i]
+        b = d[i]
+        c = (3.0 * delta[i] - 2.0 * d[i] - d[i + 1]) / h[i]
+        d_coeff = (d[i] + d[i + 1] - 2.0 * delta[i]) / (h[i] * h[i])
+
+        # Find critical points in [0, h[i]]
+        # Derivative: b + 2*c*t + 3*d*t^2 = 0
+        # Solve quadratic for t in [0, h[i]]
+        disc = 4.0 * c * c - 12.0 * b * d_coeff
+        if disc >= 0.0:
+            sqrt_disc = math.sqrt(disc)
+            for sign in (-1.0, 1.0):
+                t = (-2.0 * c + sign * sqrt_disc) / (6.0 * d_coeff) if abs(d_coeff) > 1e-12 else -b / (2.0 * c) if abs(c) > 1e-12 else 0.0
+                if 0.0 < t < h[i]:
+                    val = a + b * t + c * t * t + d_coeff * t * t * t
+                    if val < min_val:
+                        min_val = val
+
+    return min_val
+
+
+def _compute_ua_from_boundaries(boundaries: list[tuple[float, float, float, float]]) -> float:
+    """Compute total UA from refined boundaries using LMTD per segment."""
     ua_total_w_k = 0.0
-    for index in range(1, segments + 1):
-        _, _, _, delta_prev = boundaries[index - 1]
-        _, _, _, delta_cur = boundaries[index]
+    for i in range(1, len(boundaries)):
+        q_prev, _, _, delta_prev = boundaries[i - 1]
+        q_cur, _, _, delta_cur = boundaries[i]
+        step_w = q_cur - q_prev
         if delta_prev <= 0.0 or delta_cur <= 0.0:
             lmtd_k = 0.0
         elif abs(delta_prev - delta_cur) < 1.0e-6:
@@ -664,14 +787,7 @@ def _build_qt_profile(
             lmtd_k = (delta_prev - delta_cur) / math.log(delta_prev / delta_cur)
         if lmtd_k > 0.0:
             ua_total_w_k += step_w / lmtd_k
-
-    return {
-        "q_total_w": q_total_w,
-        "segments": segments,
-        "boundaries": boundaries,
-        "pinch_k": pinch_k,
-        "ua_total_w_k": ua_total_w_k,
-    }
+    return ua_total_w_k
 
 
 def _design_profile_for_oil_out(
@@ -736,6 +852,8 @@ def _add_boiler_metrics(
     closure_ratio: float,
     min_delta_t: float,
     ua_total_w_k: float,
+    exergy_destruction_w: float | None = None,
+    exergy_efficiency: float | None = None,
 ) -> None:
     result.add_metric(MetricValue("q_exhaust_available_w", "Available Exhaust Heat", q_available, "W"))
     result.add_metric(MetricValue("q_boiler_transferred_w", "Transferred Boiler Heat", q_gas, "W"))
@@ -745,6 +863,10 @@ def _add_boiler_metrics(
     result.add_metric(MetricValue("closure_ratio", "Closure Ratio", closure_ratio, "1"))
     result.add_metric(MetricValue("min_delta_t_k", "Minimum Temperature Approach", min_delta_t, "K"))
     result.add_metric(MetricValue("ua_total_w_k", "Segmented Total UA", ua_total_w_k, "W/K"))
+    if exergy_destruction_w is not None:
+        result.add_metric(MetricValue("exergy_destruction_w", "Exergy Destruction", exergy_destruction_w, "W"))
+    if exergy_efficiency is not None:
+        result.add_metric(MetricValue("exergy_efficiency", "Exergy Efficiency", exergy_efficiency, "1"))
 
 
 def _maybe_add_closure_warning(result: ResultEnvelope, request: WasteHeatBoilerRequest, closure_ratio: float) -> None:
@@ -778,3 +900,45 @@ def _blocked(
         suggested_action=suggested_action,
         metadata={"calculation_mode": request.mode},
     )
+
+
+def _compute_exergy_destruction(
+    request: WasteHeatBoilerRequest,
+    exhaust_provider: ExhaustPropertyProvider,
+    oil_provider: ThermalOilPropertyProvider,
+    exhaust_in_k: float,
+    exhaust_out_k: float,
+    oil_in_k: float,
+    oil_out_k: float,
+) -> tuple[float, float]:
+    """Compute exergy destruction and efficiency for the boiler.
+
+    Exergy at constant pressure: Ex = m * [cp*(T2-T1) - T0*cp*ln(T2/T1)]
+    Exergy destruction: Ex_dest = Ex_exh_loss - Ex_oil_gain
+    Exergy efficiency: η_ex = Ex_oil_gain / Ex_exh_loss
+
+    Returns: (exergy_destruction_w, exergy_efficiency)
+    """
+    ambient_k = request.constraints.ambient_temp_k or 298.15
+    mass_exh = request.exhaust_stream.mass_flow_kg_s
+    mass_oil = request.oil_stream.mass_flow_kg_s
+
+    # Get average Cp for each stream over the temperature range
+    cp_exh_avg = exhaust_provider.cp_j_kg_k(request.exhaust_stream.fluid, 0.5 * (exhaust_in_k + exhaust_out_k), request.exhaust_stream.inlet.pressure_pa).value
+    cp_oil_avg = oil_provider.cp_j_kg_k(request.oil_stream.fluid, 0.5 * (oil_in_k + oil_out_k), request.oil_stream.inlet.pressure_pa).value
+
+    # Exhaust exergy loss (hot stream cooling)
+    q_exh = mass_exh * cp_exh_avg * (exhaust_in_k - exhaust_out_k)
+    ex_exh_loss = mass_exh * cp_exh_avg * ((exhaust_in_k - exhaust_out_k) - ambient_k * math.log(exhaust_in_k / exhaust_out_k))
+
+    # Oil exergy gain (cold stream heating)
+    q_oil = mass_oil * cp_oil_avg * (oil_out_k - oil_in_k)
+    ex_oil_gain = mass_oil * cp_oil_avg * ((oil_out_k - oil_in_k) - ambient_k * math.log(oil_out_k / oil_in_k))
+
+    # Exergy destruction
+    ex_dest = ex_exh_loss - ex_oil_gain
+
+    # Exergy efficiency
+    ex_eff = ex_oil_gain / ex_exh_loss if ex_exh_loss > 0 else 0.0
+
+    return max(0.0, ex_dest), min(1.0, max(0.0, ex_eff))

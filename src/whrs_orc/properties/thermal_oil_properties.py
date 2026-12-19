@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from whrs_orc.domain.models import FluidLimitSpec, FluidSpec
@@ -13,6 +14,21 @@ def _temp_c(temp_k: float) -> float:
 
 def _temp_k(temp_c: float) -> float:
     return temp_c + 273.15
+
+
+def _integrate_entropy(temp_start_k: float, temp_end_k: float, cp_function, *, segments: int = 32) -> float:
+    """Integrate Cp/T dT for entropy change of incompressible substance."""
+    import math
+    if temp_start_k == temp_end_k:
+        return 0.0
+    step = (temp_end_k - temp_start_k) / segments
+    total = 0.0
+    for index in range(segments):
+        t_1 = temp_start_k + index * step
+        t_2 = t_1 + step
+        cp_avg = 0.5 * (cp_function(t_1) + cp_function(t_2))
+        total += cp_avg * math.log(t_2 / t_1) if t_2 > t_1 else 0.0
+    return total
 
 
 def _walther_viscosity_cst(record: dict[str, object], temp_k: float) -> float | None:
@@ -123,7 +139,7 @@ class ThermalOilPropertyProvider:
             return None
         return _temp_k(float(record["max_film_temp_c"]))
 
-    def cp_j_kg_k(self, fluid: FluidSpec, temp_k: float) -> PropertyResolution:
+    def cp_j_kg_k(self, fluid: FluidSpec, temp_k: float, pressure_pa: float | None = None) -> PropertyResolution:
         payload = fluid.property_model.payload
         cp_const = _payload_float(payload, "cp_const_j_kg_k")
         if cp_const is not None:
@@ -140,6 +156,26 @@ class ThermalOilPropertyProvider:
                 _evaluate_linear_cp(float(record["cp_a"]), float(record["cp_b"]), _temp_c(temp_k)),
                 str(record.get("backend", "correlation")),
             )
+
+        raise ValueError(f"Thermal oil properties are not available for `{fluid.display_name}`.")
+
+    def entropy_j_kg_k(self, fluid: FluidSpec, temp_k: float) -> PropertyResolution:
+        """Entropy of thermal oil at given temperature (incompressible liquid, ref at 298.15 K)."""
+        payload = fluid.property_model.payload
+        cp_const = _payload_float(payload, "cp_const_j_kg_k")
+        if cp_const is not None:
+            return PropertyResolution(cp_const * math.log(temp_k / 298.15), "manual")
+
+        cp_a = _payload_float(payload, "cp_a")
+        cp_b = _payload_float(payload, "cp_b")
+        if cp_a is not None and cp_b is not None:
+            return PropertyResolution(cp_a * math.log(temp_k / 298.15) + cp_b * (temp_k - 298.15), "manual_correlation")
+
+        record = self.metadata(fluid)
+        if record is not None:
+            cp_a_rec = float(record["cp_a"])
+            cp_b_rec = float(record["cp_b"])
+            return PropertyResolution(cp_a_rec * math.log(temp_k / 298.15) + cp_b_rec * (temp_k - 298.15), str(record.get("backend", "correlation")))
 
         raise ValueError(f"Thermal oil properties are not available for `{fluid.display_name}`.")
 
@@ -174,5 +210,6 @@ class ThermalOilPropertyProvider:
             upper,
             target_heat_gain_j_kg,
             tolerance=tolerance_j_kg,
+            rel_tolerance=1.0e-6,
         )
 

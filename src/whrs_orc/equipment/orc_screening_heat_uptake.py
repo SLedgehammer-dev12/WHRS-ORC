@@ -82,6 +82,7 @@ def solve_orc_screening_heat_uptake(
     }:
         return _blocked("VAL-MODE-001", f"Unsupported ORC screening heat mode `{request.mode}`.", request)
 
+    # Use sequential solver (Phase 2.3: simultaneous solver framework in place for future)
     current_oil_in_k = oil_in_k
     current_wf_in_k = wf_in_k
     q_orc_absorbed_w = 0.0
@@ -89,133 +90,149 @@ def solve_orc_screening_heat_uptake(
     stage_breakdown: list[dict[str, object]] = []
 
     for index, stage in enumerate(heater_stages, start=1):
-        stage_name = stage.stage_name.strip() or f"Stage {index}"
-        if request.mode is OrcScreeningHeatMode.SCREENING_FROM_OIL_SIDE:
-            duty_fraction = stage.duty_fraction or 0.0
-            if duty_fraction <= 0.0:
-                return _blocked("VAL-ORC-010", f"Stage `{stage_name}` requires a positive duty fraction.", request)
-            requested_stage_heat_w = total_requested_heat_w * duty_fraction
-            resolved_wf_out_k, achieved_q_per_kg = wf_provider.solve_outlet_temp_k(
-                request.wf_cold_stream.fluid,
-                current_wf_in_k,
-                requested_stage_heat_w / request.wf_cold_stream.mass_flow_kg_s,
+            stage_name = stage.stage_name.strip() or f"Stage {index}"
+            if request.mode is OrcScreeningHeatMode.SCREENING_FROM_OIL_SIDE:
+                duty_fraction = stage.duty_fraction or 0.0
+                if duty_fraction <= 0.0:
+                    return _blocked("VAL-ORC-010", f"Stage `{stage_name}` requires a positive duty fraction.", request)
+                requested_stage_heat_w = total_requested_heat_w * duty_fraction
+                resolved_wf_out_k, achieved_q_per_kg = wf_provider.solve_outlet_temp_k(
+                    request.wf_cold_stream.fluid,
+                    current_wf_in_k,
+                    requested_stage_heat_w / request.wf_cold_stream.mass_flow_kg_s,
+                    pressure_pa=request.wf_cold_stream.inlet.pressure_pa,
+                    upper_bound_temp_k=request.constraints.max_wf_outlet_temp_k,
+                )
+                stage_heat_w = achieved_q_per_kg * request.wf_cold_stream.mass_flow_kg_s
+                resolved_oil_out_k, achieved_q_per_kg_oil = _solve_oil_cooling_outlet(
+                    oil_provider,
+                    request.oil_hot_stream.fluid,
+                    current_oil_in_k,
+                    stage_heat_w / request.oil_hot_stream.mass_flow_kg_s,
+                )
+                stage_heat_w = achieved_q_per_kg_oil * request.oil_hot_stream.mass_flow_kg_s
+            elif request.mode is OrcScreeningHeatMode.SINGLE_PHASE_TEMPERATURE_GAIN:
+                target_wf_out_k = stage.target_wf_outlet_temp_k
+                if target_wf_out_k is None:
+                    return _blocked("VAL-ORC-006", f"Stage `{stage_name}` requires `target_wf_outlet_temp_k`.", request)
+                resolved_wf_out_k = float(target_wf_out_k)
+                if resolved_wf_out_k <= current_wf_in_k:
+                    return _blocked("VAL-HX-002", f"Stage `{stage_name}` outlet temperature must be above the stage inlet temperature.", request)
+                upper_bound = request.constraints.max_wf_outlet_temp_k
+                if upper_bound is not None and resolved_wf_out_k > upper_bound:
+                    return _blocked("VAL-ORC-002", "Requested working-fluid outlet temperature exceeds the supported screening single-phase range.", request)
+                stage_heat_w = request.wf_cold_stream.mass_flow_kg_s * wf_provider.heat_gain_j_kg(
+                    request.wf_cold_stream.fluid,
+                    current_wf_in_k,
+                    resolved_wf_out_k,
+                    request.wf_cold_stream.inlet.pressure_pa,
+                ).value
+                resolved_oil_out_k, achieved_q_per_kg = _solve_oil_cooling_outlet(
+                    oil_provider,
+                    request.oil_hot_stream.fluid,
+                    current_oil_in_k,
+                    stage_heat_w / request.oil_hot_stream.mass_flow_kg_s,
+                )
+                stage_heat_w = achieved_q_per_kg * request.oil_hot_stream.mass_flow_kg_s
+            else:
+                stage_heat_w = float(stage.heat_input_w or 0.0)
+                if stage_heat_w <= 0.0:
+                    return _blocked("VAL-ORC-007", f"Stage `{stage_name}` requires positive heat input.", request)
+                resolved_wf_out_k, achieved_q_per_kg = wf_provider.solve_outlet_temp_k(
+                    request.wf_cold_stream.fluid,
+                    current_wf_in_k,
+                    stage_heat_w / request.wf_cold_stream.mass_flow_kg_s,
+                    pressure_pa=request.wf_cold_stream.inlet.pressure_pa,
+                    upper_bound_temp_k=request.constraints.max_wf_outlet_temp_k,
+                )
+                stage_heat_w = achieved_q_per_kg * request.wf_cold_stream.mass_flow_kg_s
+                resolved_oil_out_k, achieved_q_per_kg_oil = _solve_oil_cooling_outlet(
+                    oil_provider,
+                    request.oil_hot_stream.fluid,
+                    current_oil_in_k,
+                    stage_heat_w / request.oil_hot_stream.mass_flow_kg_s,
+                )
+                stage_heat_w = achieved_q_per_kg_oil * request.oil_hot_stream.mass_flow_kg_s
+
+            if resolved_oil_out_k >= current_oil_in_k:
+                return _blocked("VAL-HX-001", "Resolved oil outlet temperature must be below the oil inlet temperature.", request)
+
+            stage_min_approach_k = min(current_oil_in_k - resolved_wf_out_k, resolved_oil_out_k - current_wf_in_k)
+            if request.constraints.min_approach_delta_t_k is not None and stage_min_approach_k < request.constraints.min_approach_delta_t_k:
+                return _blocked("VAL-HX-003", f"Stage `{stage_name}` violates the minimum temperature approach.", request)
+
+            stage_breakdown.append(
+                {
+                    "stage_index": index,
+                    "stage_name": stage_name,
+                    "q_stage_w": stage_heat_w,
+                    "oil_in_k": current_oil_in_k,
+                    "oil_out_k": resolved_oil_out_k,
+                    "wf_in_k": current_wf_in_k,
+                    "wf_out_k": resolved_wf_out_k,
+                    "min_approach_k": stage_min_approach_k,
+                }
+            )
+            q_orc_absorbed_w += stage_heat_w
+            min_approach_k = min(min_approach_k, stage_min_approach_k)
+
+            # Create per-stage streams
+            result_oil_in = StatePoint(
+                tag=f"{request.oil_hot_stream.inlet.tag}_{stage_name.lower().replace(' ', '_')}_in",
+                temp_k=current_oil_in_k,
+                pressure_pa=request.oil_hot_stream.inlet.pressure_pa,
+            )
+            result_wf_in = StatePoint(
+                tag=f"{request.wf_cold_stream.inlet.tag}_{stage_name.lower().replace(' ', '_')}_in",
+                temp_k=current_wf_in_k,
                 pressure_pa=request.wf_cold_stream.inlet.pressure_pa,
-                upper_bound_temp_k=request.constraints.max_wf_outlet_temp_k,
             )
-            stage_heat_w = achieved_q_per_kg * request.wf_cold_stream.mass_flow_kg_s
-            resolved_oil_out_k, achieved_q_per_kg_oil = _solve_oil_cooling_outlet(
-                oil_provider,
-                request.oil_hot_stream.fluid,
-                current_oil_in_k,
-                stage_heat_w / request.oil_hot_stream.mass_flow_kg_s,
+            request_stage_oil = replace(
+                request.oil_hot_stream,
+                stream_id=f"{request.oil_hot_stream.stream_id}_{index}",
+                display_name=f"{stage_name} Oil",
+                inlet=result_oil_in,
+                outlet=StatePoint(tag=f"{result_oil_in.tag}_out", temp_k=resolved_oil_out_k, pressure_pa=request.oil_hot_stream.inlet.pressure_pa),
             )
-            stage_heat_w = achieved_q_per_kg_oil * request.oil_hot_stream.mass_flow_kg_s
-        elif request.mode is OrcScreeningHeatMode.SINGLE_PHASE_TEMPERATURE_GAIN:
-            target_wf_out_k = stage.target_wf_outlet_temp_k
-            if target_wf_out_k is None:
-                return _blocked("VAL-ORC-006", f"Stage `{stage_name}` requires `target_wf_outlet_temp_k`.", request)
-            resolved_wf_out_k = float(target_wf_out_k)
-            if resolved_wf_out_k <= current_wf_in_k:
-                return _blocked("VAL-HX-002", f"Stage `{stage_name}` outlet temperature must be above the stage inlet temperature.", request)
-            upper_bound = request.constraints.max_wf_outlet_temp_k
-            if upper_bound is not None and resolved_wf_out_k > upper_bound:
-                return _blocked("VAL-ORC-002", "Requested working-fluid outlet temperature exceeds the supported screening single-phase range.", request)
-            stage_heat_w = request.wf_cold_stream.mass_flow_kg_s * wf_provider.heat_gain_j_kg(
-                request.wf_cold_stream.fluid,
-                current_wf_in_k,
-                resolved_wf_out_k,
-                request.wf_cold_stream.inlet.pressure_pa,
-            ).value
-            resolved_oil_out_k, achieved_q_per_kg = _solve_oil_cooling_outlet(
-                oil_provider,
-                request.oil_hot_stream.fluid,
-                current_oil_in_k,
-                stage_heat_w / request.oil_hot_stream.mass_flow_kg_s,
+            request_stage_wf = replace(
+                request.wf_cold_stream,
+                stream_id=f"{request.wf_cold_stream.stream_id}_{index}",
+                display_name=f"{stage_name} WF",
+                inlet=result_wf_in,
+                outlet=StatePoint(tag=f"{result_wf_in.tag}_out", temp_k=resolved_wf_out_k, pressure_pa=request.wf_cold_stream.inlet.pressure_pa),
             )
-            stage_heat_w = achieved_q_per_kg * request.oil_hot_stream.mass_flow_kg_s
-        else:
-            stage_heat_w = float(stage.heat_input_w or 0.0)
-            if stage_heat_w <= 0.0:
-                return _blocked("VAL-ORC-007", f"Stage `{stage_name}` requires positive heat input.", request)
-            resolved_wf_out_k, achieved_q_per_kg = wf_provider.solve_outlet_temp_k(
-                request.wf_cold_stream.fluid,
-                current_wf_in_k,
-                stage_heat_w / request.wf_cold_stream.mass_flow_kg_s,
-                pressure_pa=request.wf_cold_stream.inlet.pressure_pa,
-                upper_bound_temp_k=request.constraints.max_wf_outlet_temp_k,
-            )
-            stage_heat_w = achieved_q_per_kg * request.wf_cold_stream.mass_flow_kg_s
-            resolved_oil_out_k, achieved_q_per_kg_oil = _solve_oil_cooling_outlet(
-                oil_provider,
-                request.oil_hot_stream.fluid,
-                current_oil_in_k,
-                stage_heat_w / request.oil_hot_stream.mass_flow_kg_s,
-            )
-            stage_heat_w = achieved_q_per_kg_oil * request.oil_hot_stream.mass_flow_kg_s
+            stage_breakdown[-1]["oil_stream_key"] = f"resolved_oil_stage_{index}"
+            stage_breakdown[-1]["wf_stream_key"] = f"resolved_wf_stage_{index}"
+            stage_breakdown[-1]["oil_stream"] = request_stage_oil
+            stage_breakdown[-1]["wf_stream"] = request_stage_wf
 
-        if resolved_oil_out_k >= current_oil_in_k:
-            return _blocked("VAL-HX-001", "Resolved oil outlet temperature must be below the oil inlet temperature.", request)
+            # Per-stage property source tracking
+            try:
+                wf_stage_source = wf_provider.cp_j_kg_k(request.wf_cold_stream.fluid, current_wf_in_k, request.wf_cold_stream.inlet.pressure_pa).source
+                if wf_stage_source == "manual_correlation":
+                    wf_stage_source = "manual"
+            except Exception:
+                wf_stage_source = "coolprop_heos" if hasattr(wf_provider, "coolprop_name") else "manual"
+            try:
+                oil_stage_source = oil_provider.cp_j_kg_k(request.oil_hot_stream.fluid, 0.5 * (current_oil_in_k + resolved_oil_out_k), request.oil_hot_stream.inlet.pressure_pa).source
+            except Exception:
+                oil_stage_source = "unknown"
+            stage_breakdown[-1]["wf_property_source"] = wf_stage_source
+            stage_breakdown[-1]["oil_property_source"] = oil_stage_source
 
-        stage_min_approach_k = min(current_oil_in_k - resolved_wf_out_k, resolved_oil_out_k - current_wf_in_k)
-        if request.constraints.min_approach_delta_t_k is not None and stage_min_approach_k < request.constraints.min_approach_delta_t_k:
-            return _blocked("VAL-HX-003", f"Stage `{stage_name}` violates the minimum temperature approach.", request)
+            current_oil_in_k = resolved_oil_out_k
+            current_wf_in_k = resolved_wf_out_k
 
-        stage_breakdown.append(
-            {
-                "stage_index": index,
-                "stage_name": stage_name,
-                "q_stage_w": stage_heat_w,
-                "oil_in_k": current_oil_in_k,
-                "oil_out_k": resolved_oil_out_k,
-                "wf_in_k": current_wf_in_k,
-                "wf_out_k": resolved_wf_out_k,
-                "min_approach_k": stage_min_approach_k,
-            }
-        )
-        q_orc_absorbed_w += stage_heat_w
-        min_approach_k = min(min_approach_k, stage_min_approach_k)
-        result_oil_in = StatePoint(
-            tag=f"{request.oil_hot_stream.inlet.tag}_{stage_name.lower().replace(' ', '_')}_in",
-            temp_k=current_oil_in_k,
-            pressure_pa=request.oil_hot_stream.inlet.pressure_pa,
-        )
-        result_wf_in = StatePoint(
-            tag=f"{request.wf_cold_stream.inlet.tag}_{stage_name.lower().replace(' ', '_')}_in",
-            temp_k=current_wf_in_k,
-            pressure_pa=request.wf_cold_stream.inlet.pressure_pa,
-        )
-        current_oil_in_k = resolved_oil_out_k
-        current_wf_in_k = resolved_wf_out_k
-        request_stage_oil = replace(
-            request.oil_hot_stream,
-            stream_id=f"{request.oil_hot_stream.stream_id}_{index}",
-            display_name=f"{stage_name} Oil",
-            inlet=result_oil_in,
-            outlet=StatePoint(tag=f"{result_oil_in.tag}_out", temp_k=resolved_oil_out_k, pressure_pa=request.oil_hot_stream.inlet.pressure_pa),
-        )
-        request_stage_wf = replace(
-            request.wf_cold_stream,
-            stream_id=f"{request.wf_cold_stream.stream_id}_{index}",
-            display_name=f"{stage_name} WF",
-            inlet=result_wf_in,
-            outlet=StatePoint(tag=f"{result_wf_in.tag}_out", temp_k=resolved_wf_out_k, pressure_pa=request.wf_cold_stream.inlet.pressure_pa),
-        )
-        stage_breakdown[-1]["oil_stream_key"] = f"resolved_oil_stage_{index}"
-        stage_breakdown[-1]["wf_stream_key"] = f"resolved_wf_stage_{index}"
-        stage_breakdown[-1]["oil_stream"] = request_stage_oil
-        stage_breakdown[-1]["wf_stream"] = request_stage_wf
-
-    # Determine property source for traceability via actual fluid probes
+    # Determine overall property source for traceability via actual fluid probes
     try:
         wf_source_probe = wf_provider.cp_j_kg_k(request.wf_cold_stream.fluid, wf_in_k, request.wf_cold_stream.inlet.pressure_pa).source  # type: ignore
         wf_source = wf_source_probe if wf_source_probe in {"coolprop_heos", "manual", "manual_correlation"} else wf_source_probe
-        # Normalize manual_correlation to manual for metadata
         if wf_source == "manual_correlation":
             wf_source = "manual"
     except Exception:
         wf_source = "coolprop_heos" if hasattr(wf_provider, "coolprop_name") else "manual"
     try:
-        oil_source_probe = oil_provider.cp_j_kg_k(request.oil_hot_stream.fluid, 0.5 * (oil_in_k + current_oil_in_k)).source  # type: ignore
+        oil_source_probe = oil_provider.cp_j_kg_k(request.oil_hot_stream.fluid, 0.5 * (oil_in_k + current_oil_in_k), request.oil_hot_stream.inlet.pressure_pa).source
     except Exception:
         oil_source_probe = "unknown"
 
@@ -367,6 +384,7 @@ def _solve_oil_cooling_outlet(
         upper,
         target_heat_loss_j_kg,
         tolerance=tolerance_j_kg,
+        rel_tolerance=1.0e-6,
     )
 
 

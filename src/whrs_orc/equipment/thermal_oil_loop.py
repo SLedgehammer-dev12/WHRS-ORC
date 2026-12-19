@@ -4,7 +4,15 @@ from dataclasses import replace
 from uuid import uuid4
 
 from whrs_orc.domain.models import FluidKind, StatePoint
-from whrs_orc.domain.result_schema import AssumptionRecord, CalcTraceEntry, MetricValue, ResultEnvelope, ResultStatus
+from whrs_orc.domain.result_schema import (
+    AssumptionRecord,
+    CalcTraceEntry,
+    MetricValue,
+    ResultEnvelope,
+    ResultStatus,
+    WarningRecord,
+    WarningSeverity,
+)
 from whrs_orc.equipment.contracts import ThermalOilLoopMode, ThermalOilLoopRequest
 from whrs_orc.properties.thermal_oil_detailed import ThermalOilDetailedProvider
 from whrs_orc.properties.thermal_oil_properties import ThermalOilPropertyProvider
@@ -51,7 +59,7 @@ def solve_thermal_oil_loop(
         if "line_heat_loss_w" in request.parameters:
             q_loss_w = float(request.parameters["line_heat_loss_w"])
         elif "line_heat_loss_fraction" in request.parameters:
-            q_loss_w = max(float(request.parameters["line_heat_loss_fraction"]), 0.0) * request.oil_supply_stream.mass_flow_kg_s * oil_provider.cp_j_kg_k(request.oil_supply_stream.fluid, supply_inlet_k).value
+            q_loss_w = max(float(request.parameters["line_heat_loss_fraction"]), 0.0) * request.oil_supply_stream.mass_flow_kg_s * oil_provider.cp_j_kg_k(request.oil_supply_stream.fluid, supply_inlet_k, request.oil_supply_stream.inlet.pressure_pa).value
         else:
             return _blocked("VAL-LOOP-001", "Rated heat-loss mode requires `line_heat_loss_w` or `line_heat_loss_fraction`.", request)
         if q_loss_w < 0.0:
@@ -112,6 +120,42 @@ def solve_thermal_oil_loop(
         estimated_pump_power_w = line_pressure_drop_pa * volumetric_flow_m3_s / pump_efficiency
     result.add_metric(MetricValue("estimated_pump_power_w", "Estimated Pump Power", estimated_pump_power_w, "W"))
 
+    p_sat_pa = oil_provider.vapor_pressure_pa(request.oil_supply_stream.fluid)
+    operating_pressure_pa = request.oil_supply_stream.inlet.pressure_pa
+    cavitation_margin_pa: float | None = None
+    if p_sat_pa is not None and p_sat_pa > 0.0 and operating_pressure_pa is not None:
+        min_margin_pa = float(request.parameters.get("min_cavitation_margin_pa", 50_000.0))
+        cavitation_margin_pa = operating_pressure_pa - p_sat_pa
+        result.add_metric(MetricValue("oil_vapor_pressure_margin_pa", "Oil Vapor-Pressure Margin", cavitation_margin_pa, "Pa"))
+        result.assumptions.append(
+            AssumptionRecord(
+                code="ASM-LOOP-CAV",
+                message=(
+                    "Cavitation margin compares loop operating pressure against catalog vapor pressure at "
+                    "maximum rated bulk temperature (conservative screening bound)."
+                ),
+                source="thermal_oil_loop",
+            )
+        )
+        if cavitation_margin_pa < min_margin_pa:
+            result.status = ResultStatus.WARNING
+            result.warnings.append(
+                WarningRecord(
+                    code="VAL-OIL-CAV",
+                    message=(
+                        f"Thermal-oil operating pressure margin ({cavitation_margin_pa / 1e3:.1f} kPa) is below "
+                        f"the required safety margin ({min_margin_pa / 1e3:.1f} kPa) relative to catalog vapor "
+                        f"pressure ({p_sat_pa / 1e3:.1f} kPa)."
+                    ),
+                    severity=WarningSeverity.HARD_WARNING,
+                    source="thermal_oil_loop",
+                    recommended_action=(
+                        "Increase thermal-oil expansion vessel nitrogen blanket / system operating pressure "
+                        "above vapor pressure plus safety margin."
+                    ),
+                )
+            )
+
     result.solved_streams["oil_delivered_stream"] = delivered_stream
     result.solved_streams["oil_return_resolved_stream"] = request.oil_return_stream
     result.assumptions.append(
@@ -157,6 +201,7 @@ def _solve_cooling_outlet(
         upper,
         target_heat_loss_j_kg,
         tolerance=tolerance_j_kg,
+        rel_tolerance=1.0e-6,
     )
 
 

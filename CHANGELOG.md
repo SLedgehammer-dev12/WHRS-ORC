@@ -2,7 +2,14 @@
 
 ## Unreleased
 
-- No unreleased changes.
+- Added Track B phase-aware detailed ORC thermodynamic cycle (`orc_detailed_cycle.py`, `detailed_orc_case.py`, and `WorkingFluidDetailedProvider` saturation / `(P, S)` / `(P, H)` / `dS/dT` classification) with turbine exit quality guard (`VAL-ORC-WET`), recuperator limits, and coupled 3-zone oil pinch checks.
+- Added Track B detailed ORC Markdown/JSON reporting (`detailed_orc_report.py`), $T$-$s$ cycle plotter with CoolProp saturation dome (`ts_plot.py`), tkinter-independent presenter (`detailed_orc_presenter.py`), and `Detayli ORC (Track B)` desktop dialog in `tk_app.py`.
+- Added industrial PDF (`reportlab`) and multi-sheet live-formula Excel (`openpyxl`) exporters (`export_deliverables.py`) for both Track A screening and Track B detailed ORC studies.
+- Added thermal-oil vapor-pressure cavitation margin warning (`VAL-OIL-CAV`) in `thermal_oil_loop.py`.
+- Added Hypothesis physical-invariant tests (`test_property_invariants.py`) and comprehensive Track B / export / cavitation test suites.
+- Added clean 3D plant viewer architecture (`ui/viewer3d/`: `scene_contract.py`, `layout_engine.py`, `scene_builder.py`, `html_renderer.py`, `launcher.py`, `assets/viewer.css`, `assets/viewer.js`, `assets/vendor/README.md`) with deterministic AABB collision validation, CSP + `innerHTML`-free WebGL rendering, X-Ray cutaway + 5-tube bundles, live HUD Q-T/Track B tables, `0700` temp session cleanup, air-gap offline vendor support, Node `vm` runtime tests, and Track A / Track B launch buttons in `tk_app.py`.
+- Added detailed 2-zone Air-Cooled Condenser (ACC) sizing (`equipment/condenser_sizing.py`) with desuperheating/condensing LMTD area estimation, air pinch cross guards, and motor/fan parasitic calculation, plus `WorkingFluidDetailedProvider.saturation_by_temperature()`.
+- Added coupled ORC off-design & ambient sensitivity solver (`solvers/orc_off_design.py`) implementing Stodola's ellipse sliding-pressure law, quadratic part-load turbine/pump efficiency maps, load/ambient matrix sweeps, and unit/integration tests (`tests/test_condenser_and_off_design.py`).
 
 ## 0.3.0 - 2026-08-23
 

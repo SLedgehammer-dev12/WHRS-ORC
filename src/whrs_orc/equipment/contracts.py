@@ -65,6 +65,7 @@ class BoilerConstraints:
     max_closure_fraction: float = 0.03
     max_oil_bulk_temp_k: float | None = None
     u_typical_w_m2k: float = 40.0
+    ambient_temp_k: float = 298.15
 
 
 @dataclass(slots=True)
@@ -144,3 +145,78 @@ class OrcScreeningPowerRequest:
     aux_power_w: float = 0.0
     parameters: dict[str, Any] = field(default_factory=dict)
     case_context: dict[str, Any] = field(default_factory=dict)
+
+
+class OrcDetailedCycleMode(StrEnum):
+    SOLVE_FLOW_FROM_HEAT_INPUT = "solve_flow_from_heat_input"
+    SOLVE_FROM_MASS_FLOW = "solve_from_mass_flow"
+
+
+@dataclass(slots=True)
+class OrcDetailedCycleConstraints:
+    min_turbine_exit_quality: float = 0.95
+    min_recuperator_pinch_k: float = 5.0
+    min_heater_pinch_k: float | None = None
+
+
+@dataclass(slots=True)
+class OrcDetailedCycleRequest:
+    equipment_id: str
+    mode: OrcDetailedCycleMode
+    working_fluid: FluidSpec
+    evaporator_pressure_pa: float
+    condenser_pressure_pa: float
+    superheat_delta_t_k: float = 10.0
+    subcooling_delta_t_k: float = 2.0
+    turbine_isentropic_efficiency: float = 0.82
+    pump_isentropic_efficiency: float = 0.75
+    mech_gen_efficiency: float = 0.96
+    motor_efficiency: float = 0.92
+    recuperator_effectiveness: float = 0.0
+    q_orc_heat_input_w: float | None = None
+    wf_mass_flow_kg_s: float | None = None
+    oil_hot_stream: ProcessStream | None = None
+    q_exhaust_available_w: float | None = None
+    pump_oil_power_w: float = 0.0
+    fan_acc_power_w: float = 0.0
+    aux_power_w: float = 0.0
+    ambient_temp_k: float = 298.15
+    constraints: OrcDetailedCycleConstraints = field(default_factory=OrcDetailedCycleConstraints)
+    parameters: dict[str, Any] = field(default_factory=dict)
+    case_context: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class AirCooledCondenserConstraints:
+    min_pinch_k: float = 5.0
+    max_fan_power_ratio: float = 0.08
+
+
+@dataclass(frozen=True, slots=True)
+class AirCooledCondenserRequest:
+    equipment_id: str
+    q_condenser_w: float
+    t_cond_sat_k: float
+    t_vapor_in_k: float
+    q_desuperheat_w: float = 0.0
+    ambient_temp_k: float = 298.15
+    air_temp_rise_k: float = 12.0
+    air_cp_j_kg_k: float = 1005.0
+    air_density_kg_m3: float | None = None
+    air_pressure_drop_pa: float = 160.0
+    fan_efficiency: float = 0.65
+    motor_efficiency: float = 0.92
+    u_overall_condensing_w_m2_k: float = 35.0
+    u_overall_desuperheat_w_m2_k: float = 22.0
+    constraints: AirCooledCondenserConstraints = field(default_factory=AirCooledCondenserConstraints)
+    case_context: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class OffDesignMapParameters:
+    turbine_part_load_coeff: float = 0.35
+    pump_part_load_coeff: float = 0.45
+    min_load_fraction: float = 0.30
+    max_load_fraction: float = 1.15
+    stodola_enabled: bool = True
+    min_condensing_temp_k: float = 298.15

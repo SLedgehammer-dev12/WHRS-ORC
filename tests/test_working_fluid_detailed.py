@@ -1,5 +1,7 @@
 import pytest
-from CoolProp.CoolProp import PropsSI
+
+pytest.importorskip("CoolProp", reason="CoolProp is required for detailed working-fluid tests")
+from CoolProp.CoolProp import PropsSI  # noqa: E402
 
 from whrs_orc.domain.models import FluidKind, FluidSpec, PropertyBackend, PropertyModelSpec, StatePoint, ProcessStream, CompositionSpec, ComponentFraction
 from whrs_orc.properties.catalog import find_working_fluid_record

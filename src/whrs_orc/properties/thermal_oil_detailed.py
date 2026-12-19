@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from whrs_orc.domain.models import FluidLimitSpec, FluidSpec
-from whrs_orc.properties.base import PropertyResolution, evaluate_linear_cp, payload_float, temp_c
+from whrs_orc.properties.base import PropertyResolution, evaluate_linear_cp, payload_float, temp_c, evaluate_dippr107_cp_mass
 from whrs_orc.properties.catalog import THERMAL_OIL_BY_NAME, find_thermal_oil_record, require_backend
 from whrs_orc.properties.thermal_oil_properties import _temp_k as _oil_temp_k  # reuse
 from whrs_orc.properties.thermal_oil_properties import ThermalOilPropertyProvider as BaseOilProvider
@@ -27,8 +27,71 @@ THERMO_PSEUDO_MAP: dict[str, list[tuple[str, float]]] = {
     "therminol_vp1": [("biphenyl", 0.265), ("diphenyl oxide", 0.735)],
     "marlotherm_lh": [("diphenyl oxide", 1.0)],
     "marlotherm_sh": [("diphenyl oxide", 1.0)],
+    # Therminol series
+    "therminol_44": [("diphenyl oxide", 0.265), ("biphenyl", 0.735)],  # high-temp
+    "therminol_55": [("diphenyl oxide", 0.735), ("biphenyl", 0.265)],
+    "therminol_59": [("diphenyl oxide", 0.65), ("biphenyl", 0.35)],
+    "therminol_66": [("diphenyl oxide", 0.55), ("biphenyl", 0.45)],
+    "therminol_72": [("diphenyl oxide", 0.50), ("biphenyl", 0.50)],
+    "therminol_75": [("diphenyl oxide", 0.40), ("biphenyl", 0.60)],
+    "therminol_d12": [("diethylene glycol", 1.0)],
+    "therminol_lt": [("diphenyl oxide", 1.0)],
+    # Marlotherm series
+    "marlotherm_n": [("diphenyl oxide", 0.50), ("biphenyl", 0.50)],
+    "marlotherm_xh": [("diphenyl oxide", 0.60), ("biphenyl", 0.40)],
+    "marlotherm_shp": [("diphenyl oxide", 1.0)],
+    # Globaltherm / other brands
+    "globaltherm_om": [("diphenyl oxide", 0.735), ("biphenyl", 0.265)],
+    "globaltherm_syn": [("diphenyl oxide", 0.735), ("biphenyl", 0.265)],
+    "diphyl": [("diphenyl oxide", 0.735), ("biphenyl", 0.265)],
+    "hytherm_600": [("diphenyl oxide", 0.735), ("biphenyl", 0.265)],
+    "duratherm_600": [("diphenyl oxide", 0.735), ("biphenyl", 0.265)],
+    "paratherm_nf": [("white mineral oil", 1.0)],  # paraffinic
+    "paratherm_he": [("white mineral oil", 1.0)],
+    "multitherm_ig2": [("diphenyl oxide", 0.735), ("biphenyl", 0.265)],
+    "syltherm_800": [("dimethyl polysiloxane", 1.0)],  # silicone
+    "syltherm_xlt": [("dimethyl polysiloxane", 1.0)],
+    "dowtherm_209": [("diphenyl oxide", 0.735), ("biphenyl", 0.265)],
     # For others without mapping we fallback to catalog linear cp
 }
+
+
+def _auto_detect_thermal_oil_composition(fluid: FluidSpec) -> list[tuple[str, float]] | None:
+    """Attempt to auto-detect thermal oil composition from fluid metadata/payload.
+
+    Checks for SDS composition data in payload or metadata.
+    Expected format: {"sds_composition": [{"name": "biphenyl", "fraction": 0.265}, ...]}
+    """
+    payload = fluid.property_model.payload
+    # Check for explicit SDS composition in payload
+    sds_comp = payload.get("sds_composition")
+    if isinstance(sds_comp, list) and sds_comp:
+        components = []
+        for item in sds_comp:
+            if isinstance(item, dict) and "name" in item and "fraction" in item:
+                components.append((str(item["name"]), float(item["fraction"])))
+        if components:
+            total = sum(f for _, f in components)
+            if abs(total - 1.0) < 1e-6:
+                return components
+            # Normalize
+            return [(n, f/total) for n, f in components]
+
+    # Check metadata for composition
+    metadata = fluid.metadata or {}
+    sds_comp = metadata.get("sds_composition")
+    if isinstance(sds_comp, list) and sds_comp:
+        components = []
+        for item in sds_comp:
+            if isinstance(item, dict) and "name" in item and "fraction" in item:
+                components.append((str(item["name"]), float(item["fraction"])))
+        if components:
+            total = sum(f for _, f in components)
+            if abs(total - 1.0) < 1e-6:
+                return components
+            return [(n, f/total) for n, f in components]
+
+    return None
 
 
 from functools import lru_cache
@@ -199,9 +262,13 @@ class ThermalOilDetailedProvider(BaseOilProvider):
         display_lower = fluid.display_name.lower().replace(" ", "_").replace("-", "_")
         if display_lower in THERMO_PSEUDO_MAP:
             return THERMO_PSEUDO_MAP[display_lower]
+        # check for auto-detected SDS composition
+        auto_comp = _auto_detect_thermal_oil_composition(fluid)
+        if auto_comp is not None:
+            return auto_comp
         return None
 
-    def cp_j_kg_k(self, fluid: FluidSpec, temp_k: float) -> PropertyResolution:
+    def cp_j_kg_k(self, fluid: FluidSpec, temp_k: float, pressure_pa: float | None = None) -> PropertyResolution:
         # payload overrides always first (manual)
         payload = fluid.property_model.payload
         cp_const = payload_float(payload, "cp_const_j_kg_k")
@@ -211,6 +278,17 @@ class ThermalOilDetailedProvider(BaseOilProvider):
         cp_b = payload_float(payload, "cp_b")
         if cp_a is not None and cp_b is not None:
             return PropertyResolution(evaluate_linear_cp(cp_a, cp_b, temp_c(temp_k)), "manual_correlation")
+        # DIPPR Eq 107 for manual fluids
+        cp_dippr_a = payload_float(payload, "cp_dippr_a")
+        cp_dippr_b = payload_float(payload, "cp_dippr_b")
+        cp_dippr_c = payload_float(payload, "cp_dippr_c")
+        cp_dippr_d = payload_float(payload, "cp_dippr_d")
+        mol_weight = payload_float(payload, "mol_weight_kg_mol")
+        if cp_dippr_a is not None and cp_dippr_b is not None and cp_dippr_c is not None and cp_dippr_d is not None and mol_weight is not None:
+            return PropertyResolution(
+                evaluate_dippr107_cp_mass(cp_dippr_a, cp_dippr_b, cp_dippr_c, cp_dippr_d, temp_k, mol_weight),
+                "manual_dippr107"
+            )
 
         components = self._thermo_components(fluid)
         if components is not None:
@@ -218,7 +296,7 @@ class ThermalOilDetailedProvider(BaseOilProvider):
             try:
                 require_backend("thermo")
                 require_backend("chemicals")
-                val = _thermo_mixture_cp_j_kg_k(components, temp_k)
+                val = _thermo_mixture_cp_j_kg_k(components, temp_k, pressure_pa or 101325.0)
                 if val is not None and 500.0 < val < 5000.0:  # sanity bounds for thermal oil cp
                     return PropertyResolution(val, "thermo_dippr")
             except Exception:
@@ -367,4 +445,5 @@ class ThermalOilDetailedProvider(BaseOilProvider):
             upper,
             target_heat_gain_j_kg,
             tolerance=tolerance_j_kg,
+            rel_tolerance=1.0e-6,
         )

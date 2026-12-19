@@ -96,6 +96,7 @@ class WorkingFluidScreeningProvider:
             upper,
             target_heat_gain_j_kg,
             tolerance=tolerance_j_kg,
+            rel_tolerance=1.0e-6,
         )
 
     @staticmethod

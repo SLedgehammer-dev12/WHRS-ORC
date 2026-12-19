@@ -1,5 +1,7 @@
 import pytest
 
+pytest.importorskip("CoolProp", reason="CoolProp is required for detailed ORC screening tests")
+
 from whrs_orc.domain.models import PropertyBackend
 from whrs_orc.equipment.contracts import BoilerMode, OrcScreeningHeatMode, OrcScreeningPowerMode, ThermalOilLoopMode
 from whrs_orc.solvers.screening_case import ScreeningCaseInputs, run_screening_case, c_to_k
@@ -93,3 +95,34 @@ def test_working_fluid_record_lookup():
     for fid in ["r245fa", "R245fa", "R1233ZD(E)", "Cyclopentane"]:
         rec = find_working_fluid_record(fid)
         assert rec is not None
+
+
+def test_orc_heat_per_stage_property_sources():
+    """Each ORC heater stage should have wf/oil property source tracking."""
+    inputs = _base_inputs("r245fa")
+    inputs.orc_heater_stage_count = 3
+    result = run_screening_case(inputs)
+
+    assert result.orc_heat_result is not None
+    metadata = result.orc_heat_result.metadata
+    assert "stage_breakdown" in metadata
+    stages = metadata["stage_breakdown"]
+    assert len(stages) == 3
+
+    for stage in stages:
+        assert "wf_property_source" in stage
+        assert "oil_property_source" in stage
+        assert stage["wf_property_source"] in {"coolprop_heos", "manual", "thermo_dippr"}
+        assert stage["oil_property_source"] in {"thermo_dippr", "correlation", "manual"}
+
+
+def test_orc_heat_multi_stage_enthalpy_gain():
+    """Multi-stage ORC heat should have enthalpy gain metric."""
+    inputs = _base_inputs("r245fa")
+    inputs.orc_heater_stage_count = 2
+    result = run_screening_case(inputs)
+
+    assert result.orc_heat_result is not None
+    assert "wf_enthalpy_gain_j_kg" in result.orc_heat_result.values
+    gain = result.orc_heat_result.values["wf_enthalpy_gain_j_kg"].value_si
+    assert gain > 0

@@ -15,6 +15,36 @@ def evaluate_linear_cp(cp_a: float, cp_b: float, temp_c_val: float) -> float:
     return cp_a + cp_b * temp_c_val
 
 
+def evaluate_dippr107_cp(cp_a: float, cp_b: float, cp_c: float, cp_d: float, temp_k: float) -> float:
+    """DIPPR Equation 107: Cp = A + B*T + C*T^2 + D*T^3
+
+    Args:
+        cp_a, cp_b, cp_c, cp_d: Coefficients (A, B, C, D) in J/mol/K, with T in K
+        temp_k: Temperature in Kelvin
+
+    Returns:
+        Cp in J/mol/K
+    """
+    return cp_a + cp_b * temp_k + cp_c * temp_k**2 + cp_d * temp_k**3
+
+
+def evaluate_dippr107_cp_mass(
+    cp_a: float, cp_b: float, cp_c: float, cp_d: float, temp_k: float, mol_weight_kg_mol: float
+) -> float:
+    """DIPPR Eq 107 converted to mass basis (J/kg/K).
+
+    Args:
+        cp_a, cp_b, cp_c, cp_d: DIPPR 107 coefficients in J/mol/K
+        temp_k: Temperature in K
+        mol_weight_kg_mol: Molecular weight in kg/mol
+
+    Returns:
+        Cp in J/kg/K
+    """
+    cp_molar = evaluate_dippr107_cp(cp_a, cp_b, cp_c, cp_d, temp_k)
+    return cp_molar / mol_weight_kg_mol
+
+
 def payload_float(payload: dict[str, float | int | str | bool], key: str) -> float | None:
     value = payload.get(key)
     if isinstance(value, bool) or value is None:

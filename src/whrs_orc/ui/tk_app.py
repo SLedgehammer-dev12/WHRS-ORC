@@ -36,6 +36,7 @@ from whrs_orc.ui.stream_motion import point_along_polyline, points_from_segments
 from whrs_orc.ui.stream_palette import colors_for_temperature_span, fluid_gradient, gradient_swatch_colors
 from whrs_orc.ui.study_presenter import SENSITIVITY_PARAM_OPTIONS, build_sensitivity_values, sensitivity_markdown
 from whrs_orc.ui.view_model import build_ui_behavior_state
+from whrs_orc.ui.viewer3d import Viewer3DSessionLauncher, build_plant_scene_spec, render_plant_3d_html
 
 
 APP_ROOT = Path(__file__).resolve().parents[3]
@@ -59,6 +60,7 @@ class WHRSOrcApp(tk.Tk):
         self.thermal_oil_names = ["Manual Oil"] + [str(item["display_name"]) for item in self.thermal_oils]
         self.benchmark_cases_by_name = benchmark_display_map()
         self.benchmark_case_names = list(self.benchmark_cases_by_name)
+        self.viewer3d_launcher = Viewer3DSessionLauncher()
 
         self._build_styles()
         self._build_state()
@@ -515,8 +517,12 @@ class WHRSOrcApp(tk.Tk):
         actions = ttk.Frame(header, style="Panel.TFrame")
         actions.pack(side="right")
         ttk.Button(actions, text="JSON Bundle Kaydet", command=self._export_case_bundle).pack(side="right")
+        ttk.Button(actions, text="PDF Kaydet", command=self._export_pdf_report).pack(side="right", padx=(0, 8))
+        ttk.Button(actions, text="Excel Kaydet", command=self._export_excel_report).pack(side="right", padx=(0, 8))
         ttk.Button(actions, text="Markdown Rapor Kaydet", command=self._export_markdown_report).pack(side="right", padx=(0, 8))
         ttk.Button(actions, text="Q-T Diyagram", command=self._show_qt_diagram).pack(side="right", padx=(0, 8))
+        ttk.Button(actions, text="3B Tesis Gorunumu", command=self._open_3d_plant_view).pack(side="right", padx=(0, 8))
+        ttk.Button(actions, text="Detayli ORC (Track B)", command=self._open_detailed_orc_dialog).pack(side="right", padx=(0, 8))
         ttk.Button(actions, text="Hassasiyet", command=self._run_sensitivity_dialog).pack(side="right", padx=(0, 8))
         ttk.Button(actions, text="Benchmark Karsilastir", command=self._run_benchmark_comparison).pack(side="right", padx=(0, 8))
         ttk.Button(actions, text="Run Log", command=self._view_run_log).pack(side="right", padx=(0, 8))
@@ -2104,6 +2110,50 @@ class WHRSOrcApp(tk.Tk):
         Path(path).write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
         self.export_status_var.set(f"JSON bundle kaydedildi: {Path(path).name}")
 
+    def _export_pdf_report(self) -> None:
+        if self.last_case is None or self.last_result is None:
+            messagebox.showinfo("Export", "Lutfen once bir vakayi cozun.")
+            return
+        from whrs_orc.reporting.export_deliverables import export_screening_pdf
+
+        path = filedialog.asksaveasfilename(
+            title="PDF raporu kaydet",
+            defaultextension=".pdf",
+            initialfile=default_report_filename(self.last_case.case_name, ".pdf"),
+            filetypes=[("PDF", "*.pdf"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            pdf_bytes = export_screening_pdf(self.last_case, self.last_result)
+        except RuntimeError as exc:
+            messagebox.showwarning("PDF Export", str(exc))
+            return
+        Path(path).write_bytes(pdf_bytes)
+        self.export_status_var.set(f"PDF raporu kaydedildi: {Path(path).name}")
+
+    def _export_excel_report(self) -> None:
+        if self.last_case is None or self.last_result is None:
+            messagebox.showinfo("Export", "Lutfen once bir vakayi cozun.")
+            return
+        from whrs_orc.reporting.export_deliverables import export_screening_excel
+
+        path = filedialog.asksaveasfilename(
+            title="Excel calisma kitabi kaydet",
+            defaultextension=".xlsx",
+            initialfile=default_report_filename(self.last_case.case_name, ".xlsx"),
+            filetypes=[("Excel Workbook", "*.xlsx"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            xlsx_bytes = export_screening_excel(self.last_case, self.last_result)
+        except RuntimeError as exc:
+            messagebox.showwarning("Excel Export", str(exc))
+            return
+        Path(path).write_bytes(xlsx_bytes)
+        self.export_status_var.set(f"Excel raporu kaydedildi: {Path(path).name}")
+
     def _apply_process_snapshot(self, snapshot) -> None:
         self.diagram_headline_var.set(snapshot.headline)
         for key in [
@@ -2301,6 +2351,342 @@ class WHRSOrcApp(tk.Tk):
         canvas.draw()
         canvas.get_tk_widget().pack(fill="both", expand=True)
         window.geometry("760x520")
+
+    def _open_3d_plant_view(self) -> None:
+        if self.last_result is None or self.last_case is None:
+            messagebox.showwarning("3B Tesis Gorunumu", "Once bir tarama vakasi hesaplayin.")
+            return
+        try:
+            spec = build_plant_scene_spec(self.last_case, self.last_result)
+            html_content = render_plant_3d_html(spec)
+            self.viewer3d_launcher.open_html(html_content, prefix="whrs_track_a_3d_")
+            self.export_status_var.set("3B tesis gorunumu tarayicida acildi.")
+        except Exception as exc:
+            messagebox.showerror("3B Gorunum Hatasi", str(exc))
+
+    def _open_detailed_orc_dialog(self) -> None:
+        if self.last_result is None or self.last_case is None:
+            messagebox.showwarning("Detayli ORC", "Once bir tarama vakasi hesaplayin.")
+            return
+
+        from whrs_orc.reporting.detailed_orc_report import (
+            build_detailed_orc_markdown_report,
+            build_detailed_orc_report_payload,
+        )
+        from whrs_orc.ui.detailed_orc_presenter import (
+            DetailedOrcFormInputs,
+            detailed_orc_fluid_options,
+            format_off_design_matrix_markdown,
+            get_detailed_orc_fluid_option,
+            run_detailed_orc_from_screening_result,
+            run_off_design_matrix_from_screening,
+        )
+        from whrs_orc.ui.qt_plot import matplotlib_available
+        from whrs_orc.ui.ts_plot import build_ts_plot, state_points_table_text
+
+        fluid_options = detailed_orc_fluid_options()
+        option_by_display = {opt.display_name: opt for opt in fluid_options}
+        default_opt = fluid_options[0]
+
+        window = tk.Toplevel(self)
+        window.title("Detayli ORC Cevrimi (Track B - CoolProp HEOS)")
+        window.geometry("880x760")
+        frame = ttk.Frame(window, style="Panel.TFrame", padding=12)
+        frame.pack(fill="both", expand=True)
+
+        ttk.Label(
+            frame,
+            text="Faz-Farkindalikli Detayli ORC Cevrimi (Ust Akis: Mevcut Kazan + Yag Dongusu)",
+            style="PanelTitle.TLabel",
+        ).pack(anchor="w", pady=(0, 8))
+
+        form_frame = ttk.Frame(frame, style="Panel.TFrame")
+        form_frame.pack(fill="x", pady=(0, 8))
+
+        fluid_var = tk.StringVar(value=default_opt.display_name)
+        p_evap_var = tk.StringVar(value=f"{default_opt.default_p_evap_bar:g}")
+        p_cond_var = tk.StringVar(value=f"{default_opt.default_p_cond_bar:g}")
+        superheat_var = tk.StringVar(value=f"{default_opt.default_superheat_k:g}")
+        subcool_var = tk.StringVar(value=f"{default_opt.default_subcooling_k:g}")
+        eta_turb_var = tk.StringVar(value="0.82")
+        eta_pump_var = tk.StringVar(value="0.75")
+        eta_mech_var = tk.StringVar(value="0.96")
+        recup_var = tk.StringVar(value="0.50")
+        pinch_var = tk.StringVar(value="5.0")
+        min_x_var = tk.StringVar(value="0.95")
+        fan_kw_var = tk.StringVar(value=f"{self.last_case.fan_acc_power_w / 1000.0:g}")
+        aux_kw_var = tk.StringVar(value=f"{self.last_case.aux_power_w / 1000.0:g}")
+
+        ttk.Label(form_frame, text="Akiskan:").grid(row=0, column=0, sticky="w", padx=(0, 4), pady=3)
+        fluid_combo = ttk.Combobox(
+            form_frame,
+            textvariable=fluid_var,
+            values=[opt.display_name for opt in fluid_options],
+            state="readonly",
+            width=22,
+            style="Accent.TCombobox",
+        )
+        fluid_combo.grid(row=0, column=1, columnspan=2, sticky="we", padx=(0, 10), pady=3)
+
+        fields = [
+            ("P_evap (bar):", p_evap_var, 0, 3),
+            ("P_cond (bar):", p_cond_var, 0, 5),
+            ("Superheat (K):", superheat_var, 1, 0),
+            ("Subcooling (K):", subcool_var, 1, 2),
+            ("eta_turb:", eta_turb_var, 1, 4),
+            ("eta_pump:", eta_pump_var, 2, 0),
+            ("eta_mech_gen:", eta_mech_var, 2, 2),
+            ("Rekuperator eps:", recup_var, 2, 4),
+            ("Min Heater Pinch (K):", pinch_var, 3, 0),
+            ("Min x_out:", min_x_var, 3, 2),
+            ("Fan ACC (kW):", fan_kw_var, 3, 4),
+            ("Aux (kW):", aux_kw_var, 4, 0),
+        ]
+        for label_text, var, row_idx, col_idx in fields:
+            ttk.Label(form_frame, text=label_text).grid(row=row_idx, column=col_idx, sticky="w", padx=(0, 4), pady=3)
+            ttk.Entry(form_frame, textvariable=var, width=10).grid(row=row_idx, column=col_idx + 1, sticky="w", padx=(0, 10), pady=3)
+
+        def on_fluid_selected(_event=None) -> None:
+            opt = option_by_display.get(fluid_var.get())
+            if opt is None:
+                return
+            p_evap_var.set(f"{opt.default_p_evap_bar:g}")
+            p_cond_var.set(f"{opt.default_p_cond_bar:g}")
+            superheat_var.set(f"{opt.default_superheat_k:g}")
+            subcool_var.set(f"{opt.default_subcooling_k:g}")
+
+        fluid_combo.bind("<<ComboboxSelected>>", on_fluid_selected)
+
+        report_text = ScrolledText(frame, wrap="none", font=("Menlo", 9), bg="#fbf7ef", fg="#21312b")
+        report_text.pack(fill="both", expand=True, pady=(4, 8))
+
+        state: dict[str, object] = {"fluid": None, "result": None, "form": None}
+
+        def solve_detailed() -> None:
+            assert self.last_case is not None and self.last_result is not None
+            try:
+                opt = option_by_display.get(fluid_var.get()) or get_detailed_orc_fluid_option(fluid_var.get())
+                form = DetailedOrcFormInputs(
+                    fluid_id=opt.fluid_id,
+                    evaporator_pressure_bar=float(p_evap_var.get()),
+                    condenser_pressure_bar=float(p_cond_var.get()),
+                    superheat_delta_t_k=float(superheat_var.get()),
+                    subcooling_delta_t_k=float(subcool_var.get()),
+                    turbine_isentropic_efficiency=float(eta_turb_var.get()),
+                    pump_isentropic_efficiency=float(eta_pump_var.get()),
+                    mech_gen_efficiency=float(eta_mech_var.get()),
+                    motor_efficiency=self.last_case.motor_efficiency or 0.92,
+                    recuperator_effectiveness=float(recup_var.get()),
+                    min_heater_pinch_k=float(pinch_var.get()),
+                    min_turbine_exit_quality=float(min_x_var.get()),
+                    fan_acc_power_kw=float(fan_kw_var.get()),
+                    aux_power_kw=float(aux_kw_var.get()),
+                )
+            except Exception as exc:
+                messagebox.showerror("Girdi Hatasi", str(exc))
+                return
+
+            fluid_spec, detailed_result = run_detailed_orc_from_screening_result(self.last_case, self.last_result, form)
+            state["fluid"] = fluid_spec
+            state["result"] = detailed_result
+            state["form"] = form
+            md = build_detailed_orc_markdown_report(detailed_result, case_name=self.last_case.case_name)
+            report_text.delete("1.0", "end")
+            report_text.insert("1.0", md)
+
+        def show_ts_diagram() -> None:
+            detailed_result = state["result"]
+            fluid_spec = state["fluid"]
+            if detailed_result is None:
+                messagebox.showwarning("T-s Diyagram", "Once detayli ORC hesabini calistirin.")
+                return
+            if detailed_result.blocked_state.blocked:
+                messagebox.showwarning("T-s Diyagram", "Engellenmis sonuc icin T-s diyagrami cizilemez.")
+                return
+            if not matplotlib_available():
+                table_window = tk.Toplevel(window)
+                table_window.title("ORC State Points (metin)")
+                text_widget = tk.Text(table_window, wrap="none", font=("Menlo", 10))
+                text_widget.insert("1.0", state_points_table_text(detailed_result))
+                text_widget.pack(fill="both", expand=True)
+                return
+            try:
+                figure = build_ts_plot(detailed_result, fluid=fluid_spec)
+            except RuntimeError as error:
+                messagebox.showwarning("T-s Diyagram", str(error))
+                return
+            import matplotlib
+
+            matplotlib.use("TkAgg", force=True)
+            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+
+            plot_window = tk.Toplevel(window)
+            plot_window.title("ORC T-s Diyagrami")
+            canvas = FigureCanvasTkAgg(figure, master=plot_window)
+            canvas.draw()
+            canvas.get_tk_widget().pack(fill="both", expand=True)
+            plot_window.geometry("780x540")
+
+        def save_markdown() -> None:
+            detailed_result = state["result"]
+            if detailed_result is None or self.last_case is None:
+                return
+            md = build_detailed_orc_markdown_report(detailed_result, case_name=self.last_case.case_name)
+            path = filedialog.asksaveasfilename(
+                title="Detayli ORC Markdown raporu kaydet",
+                initialdir=str(DEFAULT_CASES_DIR),
+                defaultextension=".md",
+                initialfile="detailed_orc_report.md",
+                filetypes=[("Markdown", "*.md"), ("Text", "*.txt"), ("All files", "*.*")],
+            )
+            if not path:
+                return
+            Path(path).write_text(md, encoding="utf-8")
+            self.export_status_var.set(f"Detayli ORC raporu kaydedildi: {Path(path).name}")
+
+        def save_json() -> None:
+            detailed_result = state["result"]
+            if detailed_result is None or self.last_case is None:
+                return
+            payload = build_detailed_orc_report_payload(detailed_result, case_name=self.last_case.case_name)
+            path = filedialog.asksaveasfilename(
+                title="Detayli ORC JSON bundle kaydet",
+                initialdir=str(DEFAULT_CASES_DIR),
+                defaultextension=".json",
+                initialfile="detailed_orc_bundle.json",
+                filetypes=[("JSON", "*.json"), ("All files", "*.*")],
+            )
+            if not path:
+                return
+            Path(path).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            self.export_status_var.set(f"Detayli ORC JSON kaydedildi: {Path(path).name}")
+
+        def save_pdf() -> None:
+            detailed_result = state["result"]
+            if detailed_result is None or self.last_case is None:
+                return
+            from whrs_orc.reporting.export_deliverables import export_detailed_orc_pdf
+
+            path = filedialog.asksaveasfilename(
+                title="Detayli ORC PDF raporu kaydet",
+                initialdir=str(DEFAULT_CASES_DIR),
+                defaultextension=".pdf",
+                initialfile="detailed_orc_report.pdf",
+                filetypes=[("PDF", "*.pdf"), ("All files", "*.*")],
+            )
+            if not path:
+                return
+            try:
+                pdf_bytes = export_detailed_orc_pdf(detailed_result, case_name=self.last_case.case_name)
+            except RuntimeError as exc:
+                messagebox.showwarning("PDF Export", str(exc))
+                return
+            Path(path).write_bytes(pdf_bytes)
+            self.export_status_var.set(f"Detayli ORC PDF kaydedildi: {Path(path).name}")
+
+        def save_excel() -> None:
+            detailed_result = state["result"]
+            if detailed_result is None or self.last_case is None:
+                return
+            from whrs_orc.reporting.export_deliverables import export_detailed_orc_excel
+
+            path = filedialog.asksaveasfilename(
+                title="Detayli ORC Excel raporu kaydet",
+                initialdir=str(DEFAULT_CASES_DIR),
+                defaultextension=".xlsx",
+                initialfile="detailed_orc_report.xlsx",
+                filetypes=[("Excel Workbook", "*.xlsx"), ("All files", "*.*")],
+            )
+            if not path:
+                return
+            try:
+                xlsx_bytes = export_detailed_orc_excel(detailed_result, case_name=self.last_case.case_name)
+            except RuntimeError as exc:
+                messagebox.showwarning("Excel Export", str(exc))
+                return
+            Path(path).write_bytes(xlsx_bytes)
+            self.export_status_var.set(f"Detayli ORC Excel kaydedildi: {Path(path).name}")
+
+        def open_3d_track_b() -> None:
+            detailed_result = state["result"]
+            if detailed_result is None or self.last_case is None or self.last_result is None:
+                return
+            try:
+                spec = build_plant_scene_spec(
+                    self.last_case,
+                    self.last_result,
+                    detailed_orc_result=detailed_result,
+                )
+                html_content = render_plant_3d_html(spec)
+                self.viewer3d_launcher.open_html(html_content, prefix="whrs_orc_track_b_3d_")
+                self.export_status_var.set("Track B 3B tesis gorunumu tarayicida acildi.")
+            except Exception as exc:
+                messagebox.showerror("3B Gorunum Hatasi", str(exc))
+
+        def show_off_design_matrix() -> None:
+            detailed_result = state["result"]
+            form = state["form"]
+            fluid_spec = state["fluid"]
+            if detailed_result is None or form is None or self.last_case is None or self.last_result is None:
+                messagebox.showwarning("Off-Design / ACC", "Once detayli ORC hesabini calistirin.")
+                return
+            if detailed_result.blocked_state.blocked:
+                messagebox.showwarning("Off-Design / ACC", "Engellenmis tasarim noktasi icin off-design taramasi yapilamaz.")
+                return
+            try:
+                rows = run_off_design_matrix_from_screening(
+                    self.last_case,
+                    self.last_result,
+                    form,
+                    detailed_result,
+                )
+                fluid_name = getattr(fluid_spec, "display_name", getattr(form, "fluid_id", "ORC Fluid"))
+                od_md = format_off_design_matrix_markdown(
+                    rows,
+                    case_name=self.last_case.case_name,
+                    fluid_name=fluid_name,
+                )
+            except Exception as exc:
+                messagebox.showerror("Off-Design / ACC Hatasi", str(exc))
+                return
+
+            od_window = tk.Toplevel(window)
+            od_window.title("Off-Design & ACC Matrisi")
+            od_window.geometry("980x440")
+            od_frame = ttk.Frame(od_window, padding=10)
+            od_frame.pack(fill="both", expand=True)
+            od_text = ScrolledText(od_frame, wrap="none", font=("Menlo", 10), bg="#fbf7ef", fg="#21312b")
+            od_text.pack(fill="both", expand=True, pady=(0, 8))
+            od_text.insert("1.0", od_md)
+            od_text.configure(state="disabled")
+
+            def save_od_md() -> None:
+                path = filedialog.asksaveasfilename(
+                    title="Off-Design & ACC Markdown kaydet",
+                    initialdir=str(DEFAULT_CASES_DIR),
+                    defaultextension=".md",
+                    initialfile="orc_off_design_acc_matrix.md",
+                    filetypes=[("Markdown", "*.md"), ("Text", "*.txt"), ("All files", "*.*")],
+                )
+                if not path:
+                    return
+                Path(path).write_text(od_md, encoding="utf-8")
+                self.export_status_var.set(f"Off-Design / ACC matrisi kaydedildi: {Path(path).name}")
+
+            ttk.Button(od_frame, text="Markdown Kaydet", command=save_od_md).pack(anchor="e")
+
+        action_row = ttk.Frame(frame, style="Panel.TFrame")
+        action_row.pack(fill="x")
+        ttk.Button(action_row, text="Hesapla", style="Run.TButton", command=solve_detailed).pack(side="right")
+        ttk.Button(action_row, text="T-s Diyagram", command=show_ts_diagram).pack(side="right", padx=(0, 8))
+        ttk.Button(action_row, text="Off-Design / ACC", command=show_off_design_matrix).pack(side="right", padx=(0, 8))
+        ttk.Button(action_row, text="3B Gorunum (Track B)", command=open_3d_track_b).pack(side="right", padx=(0, 8))
+        ttk.Button(action_row, text="PDF Kaydet", command=save_pdf).pack(side="right", padx=(0, 8))
+        ttk.Button(action_row, text="Excel Kaydet", command=save_excel).pack(side="right", padx=(0, 8))
+        ttk.Button(action_row, text="Markdown Kaydet", command=save_markdown).pack(side="right", padx=(0, 8))
+        ttk.Button(action_row, text="JSON Kaydet", command=save_json).pack(side="right", padx=(0, 8))
+
+        solve_detailed()
 
     def _run_benchmark_comparison(self) -> None:
         try:
@@ -2543,6 +2929,7 @@ class WHRSOrcApp(tk.Tk):
             except tk.TclError:
                 pass
             self._stream_animation_after_id = None
+        self.viewer3d_launcher.cleanup()
         super().destroy()
 
 

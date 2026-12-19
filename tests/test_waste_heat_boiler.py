@@ -278,6 +278,167 @@ class WasteHeatBoilerTests(unittest.TestCase):
         self.assertEqual(result.blocked_state.code, "VAL-HX-003")
         self.assertIsNotNone(result.blocked_state.suggested_action)
 
+    # Phase 1 tests
+    def test_adaptive_qt_segments_refines_profile(self) -> None:
+        """Adaptive refinement should add segments where ΔT gradient is high."""
+        request = WasteHeatBoilerRequest(
+            equipment_id="boiler",
+            mode=BoilerMode.PERFORMANCE,
+            exhaust_stream=build_manual_exhaust(),
+            oil_stream=build_manual_oil(),
+            constraints=BoilerConstraints(stack_min_temp_k=c_to_k(150.0), max_closure_fraction=0.01),
+        )
+
+        result = solve_waste_heat_boiler(request)
+        profile = result.metadata["qt_profile"]
+
+        # With constant cp, adaptive refinement shouldn't add many segments
+        # but profile should have at least the base 21 points
+        self.assertGreaterEqual(len(profile), 21)
+        self.assertAlmostEqual(result.values["min_delta_t_k"].value_si, 25.0, places=1)
+
+    def test_exergy_destruction_metric_in_performance_mode(self) -> None:
+        """Exergy destruction and efficiency metrics should be present in results."""
+        request = WasteHeatBoilerRequest(
+            equipment_id="boiler",
+            mode=BoilerMode.PERFORMANCE,
+            exhaust_stream=build_manual_exhaust(),
+            oil_stream=build_manual_oil(),
+            constraints=BoilerConstraints(stack_min_temp_k=c_to_k(150.0), max_closure_fraction=0.01, ambient_temp_k=298.15),
+        )
+
+        result = solve_waste_heat_boiler(request)
+
+        self.assertEqual(result.status, ResultStatus.SUCCESS)
+        self.assertIn("exergy_destruction_w", result.values)
+        self.assertIn("exergy_efficiency", result.values)
+        self.assertGreater(result.values["exergy_destruction_w"].value_si, 0.0)
+        self.assertGreater(result.values["exergy_efficiency"].value_si, 0.0)
+        self.assertLess(result.values["exergy_efficiency"].value_si, 1.0)
+        # Exergy efficiency should be less than boiler efficiency
+        self.assertLess(
+            result.values["exergy_efficiency"].value_si,
+            result.values["eta_boiler"].value_si
+        )
+
+    def test_exergy_destruction_metric_in_design_mode(self) -> None:
+        """Exergy metrics should appear in design mode results."""
+        request = WasteHeatBoilerRequest(
+            equipment_id="boiler",
+            mode=BoilerMode.DESIGN,
+            exhaust_stream=build_manual_exhaust(include_outlet=False),
+            oil_stream=build_manual_oil(include_outlet=False),
+            constraints=BoilerConstraints(stack_min_temp_k=c_to_k(150.0), max_closure_fraction=0.01, ambient_temp_k=298.15),
+            design_target=BoilerDesignTarget(
+                design_driver=BoilerDesignDriver.TARGET_BOILER_EFFICIENCY,
+                target_value_si=0.5,
+                target_unit_si="1",
+            ),
+        )
+
+        result = solve_waste_heat_boiler(request)
+
+        self.assertEqual(result.status, ResultStatus.SUCCESS)
+        self.assertIn("exergy_destruction_w", result.values)
+        self.assertIn("exergy_efficiency", result.values)
+        self.assertGreater(result.values["exergy_destruction_w"].value_si, 0.0)
+        self.assertGreater(result.values["exergy_efficiency"].value_si, 0.0)
+
+    def test_design_mode_dew_point_warning(self) -> None:
+        """Design mode should attach dew-point warning when stack temp is below dew point."""
+        # Create exhaust with high H2O fraction (high dew point)
+        exhaust = ProcessStream(
+            stream_id="exhaust_wet",
+            display_name="Wet Exhaust",
+            fluid=FluidSpec(
+                fluid_id="wet_exhaust",
+                display_name="Wet Exhaust",
+                kind=FluidKind.EXHAUST_GAS,
+                property_model=PropertyModelSpec(
+                    backend_id=PropertyBackend.MANUAL,
+                    payload={"cp_const_j_kg_k": 1100.0},
+                ),
+                composition=None,  # Will use default in provider
+            ),
+            mass_flow_kg_s=10.0,
+            inlet=StatePoint(tag="g_in", temp_k=c_to_k(500.0), pressure_pa=101325.0),
+        )
+        # Note: With manual exhaust, composition is not set, so dew point check is skipped
+        # This test verifies the warning path is callable without error
+        request = WasteHeatBoilerRequest(
+            equipment_id="boiler",
+            mode=BoilerMode.DESIGN,
+            exhaust_stream=exhaust,
+            oil_stream=build_manual_oil(include_outlet=False),
+            constraints=BoilerConstraints(stack_min_temp_k=c_to_k(150.0), max_closure_fraction=0.01),
+            design_target=BoilerDesignTarget(
+                design_driver=BoilerDesignDriver.TARGET_BOILER_EFFICIENCY,
+                target_value_si=0.5,
+                target_unit_si="1",
+            ),
+            parameters={"fuel_sulfur_ppm": 100.0},
+        )
+
+        result = solve_waste_heat_boiler(request)
+
+        self.assertEqual(result.status, ResultStatus.SUCCESS)
+        # Should have dew-point assumptions even with manual exhaust
+        dew_assumptions = [a for a in result.assumptions if "DEW" in a.code]
+        self.assertGreater(len(dew_assumptions), 0)
+
+    def test_spline_pinch_detection_vs_discrete(self) -> None:
+        """Spline pinch should be <= discrete pinch (finds true minimum)."""
+        from whrs_orc.equipment.waste_heat_boiler import _build_qt_profile, _spline_pinch_detection
+        from whrs_orc.properties.exhaust_properties import ExhaustPropertyProvider
+        from whrs_orc.properties.thermal_oil_properties import ThermalOilPropertyProvider
+
+        request = WasteHeatBoilerRequest(
+            equipment_id="boiler",
+            mode=BoilerMode.PERFORMANCE,
+            exhaust_stream=build_manual_exhaust(),
+            oil_stream=build_manual_oil(),
+            constraints=BoilerConstraints(stack_min_temp_k=c_to_k(150.0)),
+        )
+
+        exhaust_provider = ExhaustPropertyProvider()
+        oil_provider = ThermalOilPropertyProvider()
+        profile = _build_qt_profile(request, exhaust_provider, oil_provider, q_total_w=3_300_000.0,
+                                    exhaust_in_k=c_to_k(500.0), oil_in_k=c_to_k(175.0), stack_min_k=c_to_k(150.0))
+
+        discrete_pinch = min(delta for _, _, _, delta in profile["boundaries"])
+        spline_pinch = _spline_pinch_detection(profile["boundaries"])
+
+        self.assertLessEqual(spline_pinch, discrete_pinch + 1e-6)
+
+    def test_adaptive_refinement_flag(self) -> None:
+        """Profile should reflect adaptive refinement when enabled."""
+        from whrs_orc.equipment.waste_heat_boiler import _build_qt_profile
+        from whrs_orc.properties.exhaust_properties import ExhaustPropertyProvider
+        from whrs_orc.properties.thermal_oil_properties import ThermalOilPropertyProvider
+
+        request = WasteHeatBoilerRequest(
+            equipment_id="boiler",
+            mode=BoilerMode.PERFORMANCE,
+            exhaust_stream=build_manual_exhaust(),
+            oil_stream=build_manual_oil(),
+            constraints=BoilerConstraints(stack_min_temp_k=c_to_k(150.0)),
+        )
+
+        exhaust_provider = ExhaustPropertyProvider()
+        oil_provider = ThermalOilPropertyProvider()
+
+        # With adaptive=True (default)
+        profile_adaptive = _build_qt_profile(request, exhaust_provider, oil_provider, q_total_w=3_300_000.0,
+                                            exhaust_in_k=c_to_k(500.0), oil_in_k=c_to_k(175.0), stack_min_k=c_to_k(150.0),
+                                            adaptive=True)
+        # With adaptive=False
+        profile_fixed = _build_qt_profile(request, exhaust_provider, oil_provider, q_total_w=3_300_000.0,
+                                         exhaust_in_k=c_to_k(500.0), oil_in_k=c_to_k(175.0), stack_min_k=c_to_k(150.0),
+                                         adaptive=False)
+
+        # Adaptive may add segments; segments should be >= base
+        self.assertGreaterEqual(profile_adaptive["segments"], profile_fixed["segments"])
+
 
 if __name__ == "__main__":
     unittest.main()

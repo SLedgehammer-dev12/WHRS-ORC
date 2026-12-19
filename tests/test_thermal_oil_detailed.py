@@ -1,11 +1,14 @@
 import pytest
 
+from whrs_orc.properties.catalog import backend_status
+
 from whrs_orc.domain.models import FluidKind, FluidSpec, PropertyBackend, PropertyModelSpec
 from whrs_orc.properties.thermal_oil_detailed import ThermalOilDetailedProvider
 from whrs_orc.properties.thermal_oil_properties import ThermalOilPropertyProvider
 
 
 class TestThermalOilDetailedProvider:
+    @pytest.mark.skipif(not backend_status()["thermo"], reason="thermo is not installed")
     def test_cp_dowtherm_a_thermo_vs_catalog(self):
         base = ThermalOilPropertyProvider()
         detailed = ThermalOilDetailedProvider()

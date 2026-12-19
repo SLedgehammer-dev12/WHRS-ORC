@@ -14,6 +14,7 @@ def bounded_root(
     target: float,
     *,
     tolerance: float = 1.0,
+    rel_tolerance: float = 1.0e-6,
     max_iterations: int = 80,
 ) -> tuple[float, float]:
     """Solve ``func(x) == target`` for a monotonic ``func`` on ``[lower, upper]``.
@@ -22,6 +23,9 @@ def bounded_root(
     bracket, the endpoint closest to the target is returned as a bounded guard.
     Uses ``scipy.optimize.brentq`` when scipy is installed and falls back to a
     deterministic bisection loop otherwise.
+
+    Convergence uses combined absolute/relative tolerance:
+        |f(x) - target| <= max(tolerance, rel_tolerance * |target|)
     """
     if lower > upper:
         lower, upper = upper, lower
@@ -40,12 +44,14 @@ def bounded_root(
             return lower, func(lower)
         return upper, func(upper)
 
+    effective_tol = max(tolerance, rel_tolerance * abs(target))
+
     if scipy_available():
         try:
             from scipy.optimize import brentq  # type: ignore
 
             root = float(brentq(residual, lower, upper, xtol=1.0e-12, rtol=1.0e-14, maxiter=max_iterations))
-            if abs(residual(root)) <= tolerance:
+            if abs(residual(root)) <= effective_tol:
                 return root, func(root)
         except Exception:
             pass
@@ -54,9 +60,9 @@ def bounded_root(
     for _ in range(max_iterations):
         mid = 0.5 * (lower + upper)
         mid_value = func(mid)
-        if abs(mid_value - target) <= tolerance:
-            return mid, mid_value
         g_mid = mid_value - target
+        if g_mid == 0.0 or abs(upper - lower) <= 1.0e-12 + 1.0e-14 * abs(mid):
+            return mid, mid_value
         if increasing:
             if g_mid > 0.0:
                 upper = mid

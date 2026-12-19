@@ -35,3 +35,14 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[project.optional-dependencies]
+reporting = [
+  "reportlab>=4.0",
+  "openpyxl>=3.1",
+  "matplotlib>=3.8",
+]
+dev = [
+  "pytest>=8.0",
+  "hypothesis>=6.0",
+]

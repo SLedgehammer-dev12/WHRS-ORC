@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "whrs-orc"
-version = "0.3.0"
+version = "0.4.0"
 description = "Calculation-first WHRS ORC screening application for gas turbine exhaust heat recovery."
 readme = "README.md"
 requires-python = ">=3.12"

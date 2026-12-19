@@ -55,4 +55,4 @@
 - [x] Add Hypothesis physical-invariant tests (`test_property_invariants.py`).
 - [x] Add off-design turbomachinery maps and detailed condenser sizing.
 - [ ] Evaluate PySide6 / web UI migration after Track B stabilization.
-- [ ] Cut next tagged release after final review.
+- [x] Cut next tagged release after final review.

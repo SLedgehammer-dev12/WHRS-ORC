@@ -268,8 +268,8 @@
   - README, changelog, package metadata, and ignore rules are present
 - The project is now published on GitHub:
   - public repository: `https://github.com/SLedgehammer-dev12/WHRS-ORC`
-  - public release: `https://github.com/SLedgehammer-dev12/WHRS-ORC/releases/tag/v0.2.0`
-  - release asset: `whrs-orc-v0.2.0.zip`
+  - public release: `https://github.com/SLedgehammer-dev12/WHRS-ORC/releases/tag/v0.4.0`
+  - release asset: `whrs-orc-v0.4.0.zip` (prior releases: `v0.2.0`, `v0.3.0`)
 - The main development priorities are explicit:
   - correctness first
   - architecture before coding
